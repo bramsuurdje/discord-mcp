@@ -1,0 +1,275 @@
+import { sql } from "drizzle-orm";
+import type { SyncConfig } from "../config";
+import type { Db } from "../db";
+import {
+	claimNext,
+	completeOutbox,
+	failOutbox,
+	OUTBOX_KINDS,
+	type OutboxItem,
+	requeueInterrupted,
+} from "../db/outbox";
+import { syncState } from "../db/schema";
+import { createDiscordClient, isTokenRejected } from "../discord/client";
+import { type Clock, systemClock } from "../discord/limiter";
+import type { Logger } from "../lib/logger";
+import { executeAction } from "./actions";
+import type { SyncContext } from "./context";
+import { fetchHistoryPage, nextBackfillChannel } from "./history";
+import { type SyncScope, syncRun } from "./run";
+import { applySyncConfig } from "./store";
+
+/** How often the outbox is checked when there is nothing to do. Local only: no request is sent. */
+const IDLE_POLL_MS = 500;
+const HEARTBEAT_MS = 10_000;
+/** How long a channel is left alone after its backfill failed unexpectedly. */
+const BACKFILL_RETRY_MS = 60 * 60_000;
+
+const ACTION_KINDS = OUTBOX_KINDS.filter((kind) => kind !== "sync");
+
+const TOKEN_REJECTED =
+	"Discord rejected the token (401). Set a valid DISCORD_TOKEN and restart discord-sync.";
+
+type ActiveRun = {
+	/** Absent for the initial sync, which nobody queued. */
+	item?: Extract<OutboxItem, { kind: "sync" }>;
+	scope: SyncScope;
+	steps: ReturnType<typeof syncRun>;
+	requests: number;
+};
+
+/**
+ * Starts the sync daemon: identifies the account, then hands back the work
+ * loop. `run()` is what the entrypoint awaits; `step()` performs a single unit
+ * of work and exists so tests can drive the daemon deterministically.
+ *
+ * Each step sends at most one request (a download with an expired URL sends
+ * two) and then returns, so the next step can pick more urgent work:
+ *
+ *   1. a queued action other than `sync`
+ *   2. the next request of the sync run in progress
+ *   3. a queued `sync`, or the initial sync on the very first start
+ *   4. one page of backfill
+ *
+ * When none of those exist the daemon is idle and sends nothing at all. New
+ * messages are only fetched when a client queues a `sync`.
+ *
+ * A rejected token, or a database that belongs to another account, puts the
+ * daemon in a fatal state: it records why, never sends another request, and
+ * stays alive so a restart policy cannot hammer Discord.
+ *
+ * Abort `signal` to shut down: it interrupts the in-flight request and any
+ * wait, and `run()` resolves.
+ */
+export async function startDaemon(options: {
+	config: SyncConfig;
+	db: Db;
+	log: Logger;
+	signal: AbortSignal;
+	clock?: Clock;
+}) {
+	const { config, db, log, signal, clock = systemClock } = options;
+
+	let fatal = false;
+	let activeRun: ActiveRun | undefined;
+	let initialSyncConsidered = false;
+	/** Channel id to the time its backfill may be tried again. */
+	const parked = new Map<string, number>();
+
+	const discord = createDiscordClient({
+		config,
+		clock,
+		signal,
+		log,
+		onResponse: () =>
+			db
+				.update(syncState)
+				.set({
+					requestCount: sql`${syncState.requestCount} + 1`,
+					rateLimitedUntil: null,
+				})
+				.run(),
+		onRateLimited: (until) => {
+			log.warn("rate limited by Discord", { waitMs: until - clock.now() });
+			db.update(syncState)
+				.set({
+					rateLimitCount: sql`${syncState.rateLimitCount} + 1`,
+					rateLimitedUntil: until,
+				})
+				.run();
+		},
+	});
+	const ctx: SyncContext = { config, db, discord, clock, log };
+
+	function halt(reason: string) {
+		fatal = true;
+		log.error("stopping for good", { reason });
+		db.update(syncState).set({ fatalError: reason }).run();
+	}
+
+	/** Links the database to the token's account, or halts when it belongs to another one. */
+	async function identify() {
+		const me = await discord.getMe();
+		const state = db.select().from(syncState).get();
+		if (state && state.accountId !== me.id) {
+			halt(
+				`This database belongs to ${state.username} (${state.accountId}), but the token is for ${me.username} (${me.id}).`,
+			);
+			return;
+		}
+		const now = clock.now();
+		const account = {
+			accountId: me.id,
+			username: me.username,
+			globalName: me.global_name ?? null,
+			heartbeatAt: now,
+			rateLimitedUntil: null,
+			fatalError: null,
+		};
+		db.insert(syncState)
+			.values({ id: 1, createdAt: now, ...account })
+			.onConflictDoUpdate({ target: syncState.id, set: account })
+			.run();
+		log.info("identified", { account: me.username });
+	}
+
+	/**
+	 * Runs one unit of work. A failure is recorded and handed to `onFailure`,
+	 * never thrown: only a shutdown unwinds the loop.
+	 */
+	async function attempt(
+		what: string,
+		work: () => Promise<unknown>,
+		onFailure: (message: string) => void,
+	) {
+		try {
+			await work();
+		} catch (error) {
+			if (signal.aborted) throw error;
+			const message = error instanceof Error ? error.message : String(error);
+			log.error(`${what} failed`, { error: message });
+			onFailure(message);
+			db.update(syncState)
+				.set({ lastError: `${what}: ${message}`, lastErrorAt: clock.now() })
+				.run();
+			if (isTokenRejected(error)) halt(TOKEN_REJECTED);
+		}
+	}
+
+	function startRun(scope: SyncScope, item?: ActiveRun["item"]) {
+		log.info("sync started", { sync: scope });
+		activeRun = { item, scope, steps: syncRun(ctx, scope), requests: 0 };
+	}
+
+	function advanceRun(run: ActiveRun) {
+		return attempt(
+			"sync",
+			async () => {
+				const next = await run.steps.next();
+				if (!next.done) {
+					run.requests += 1;
+					return;
+				}
+				activeRun = undefined;
+				const result = { requests: run.requests, ...next.value };
+				if (run.scope.type === "all") {
+					db.update(syncState).set({ discoveredAt: clock.now() }).run();
+				}
+				if (run.item) completeOutbox(db, run.item, result);
+				log.info("sync finished", { sync: run.scope, ...result });
+			},
+			(message) => {
+				activeRun = undefined;
+				if (run.item) failOutbox(db, run.item.id, message);
+			},
+		);
+	}
+
+	/** Fetches one older page for the channel that is next in line. False when the archive is complete. */
+	async function backfill() {
+		const now = clock.now();
+		for (const [channelId, until] of parked) {
+			if (until <= now) parked.delete(channelId);
+		}
+		const channel = nextBackfillChannel(db, [...parked.keys()]);
+		if (!channel) return false;
+		await attempt(
+			`backfill of channel ${channel.id}`,
+			() => fetchHistoryPage(ctx, channel, "backfill"),
+			() => parked.set(channel.id, clock.now() + BACKFILL_RETRY_MS),
+		);
+		return true;
+	}
+
+	/** Performs the most urgent unit of work. False when there was nothing to do. */
+	async function step(): Promise<boolean> {
+		if (fatal) return false;
+
+		// While a run is in progress only actions are claimed, so they cut in
+		// front of it. Claiming a `sync` sends nothing: it just becomes the run.
+		const item = claimNext(db, activeRun ? ACTION_KINDS : OUTBOX_KINDS);
+		if (item?.kind === "sync") {
+			startRun(item.payload.scope, item);
+			return true;
+		}
+		if (item) {
+			await attempt(
+				`${item.kind} #${item.id}`,
+				() => executeAction(ctx, item),
+				(message) => failOutbox(db, item.id, message),
+			);
+			return true;
+		}
+		if (activeRun) {
+			await advanceRun(activeRun);
+			return true;
+		}
+		// The only sync that starts on its own: the first one for this database.
+		// If it fails it is not retried until a restart or a queued `sync`.
+		if (!initialSyncConsidered) {
+			initialSyncConsidered = true;
+			const state = db.select().from(syncState).get();
+			if (state?.discoveredAt === null) {
+				startRun({ type: "all" });
+				return true;
+			}
+		}
+		return backfill();
+	}
+
+	async function run() {
+		while (!signal.aborted) {
+			try {
+				if (!(await step())) await clock.sleep(IDLE_POLL_MS, signal);
+			} catch (error) {
+				if (!signal.aborted) throw error;
+			}
+		}
+		log.info("stopped");
+	}
+
+	requeueInterrupted(db);
+	// A changed configuration applies from the first request, without waiting for a sync.
+	applySyncConfig(db, config);
+
+	// On its own timer so it stays fresh while the loop waits out a rate limit.
+	const heartbeat = setInterval(
+		() => db.update(syncState).set({ heartbeatAt: clock.now() }).run(),
+		HEARTBEAT_MS,
+	);
+	signal.addEventListener("abort", () => clearInterval(heartbeat), {
+		once: true,
+	});
+
+	try {
+		await identify();
+	} catch (error) {
+		if (!isTokenRejected(error)) {
+			clearInterval(heartbeat);
+			throw error;
+		}
+		halt(TOKEN_REJECTED);
+	}
+
+	return { step, run };
+}
