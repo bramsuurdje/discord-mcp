@@ -19,6 +19,7 @@ export const THREAD_PAGE_SIZE = 25;
 const MAX_ATTEMPTS = 5;
 const BACKOFF_BASE_MS = 1000;
 const RATE_LIMIT_PAD_MS = 250;
+
 /** Used when a 429 carries neither `retry_after` nor a `Retry-After` header. */
 const UNKNOWN_RETRY_AFTER_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -43,6 +44,7 @@ const errorBodySchema = z.object({
 	message: z.string(),
 	code: z.number().optional(),
 });
+
 const rateLimitBodySchema = z.object({ retry_after: z.number() });
 const noContent = z.undefined();
 
@@ -57,10 +59,7 @@ type Query = Record<string, string | number | boolean | undefined>;
  * 429, so the daemon can keep `sync_state` up to date.
  */
 export function createDiscordClient(options: {
-	config: Pick<
-		SyncConfig,
-		"apiBase" | "token" | "userAgent" | "requestIntervalMs"
-	>;
+	config: Pick<SyncConfig, "apiBase" | "token" | "userAgent" | "requestIntervalMs">;
 	clock: Clock;
 	/** Aborts the in-flight request and any wait: used for shutdown. */
 	signal: AbortSignal;
@@ -69,6 +68,7 @@ export function createDiscordClient(options: {
 	onRateLimited: (until: number) => void;
 }) {
 	const { config, clock, signal, log } = options;
+
 	const limiter = createLimiter({
 		intervalMs: config.requestIntervalMs,
 		clock,
@@ -77,18 +77,20 @@ export function createDiscordClient(options: {
 
 	function retryAfterMs(body: unknown, headers: Headers) {
 		const parsed = rateLimitBodySchema.safeParse(body);
+
 		const seconds = parsed.success
 			? parsed.data.retry_after
 			: Number.parseFloat(headers.get("retry-after") ?? "");
+
 		return Number.isFinite(seconds) ? seconds * 1000 : UNKNOWN_RETRY_AFTER_MS;
 	}
 
 	/** Applies an exhausted bucket to all traffic: simpler and gentler than per-bucket bookkeeping. */
 	function respectRateLimitHeaders(headers: Headers) {
 		if (headers.get("x-ratelimit-remaining") !== "0") return;
-		const resetAfter = Number.parseFloat(
-			headers.get("x-ratelimit-reset-after") ?? "",
-		);
+
+		const resetAfter = Number.parseFloat(headers.get("x-ratelimit-reset-after") ?? "");
+
 		if (Number.isFinite(resetAfter)) {
 			limiter.pauseUntil(clock.now() + resetAfter * 1000);
 		}
@@ -110,39 +112,41 @@ export function createDiscordClient(options: {
 				limiter.pauseUntil(clock.now() + BACKOFF_BASE_MS * 2 ** (failures - 1));
 
 			let failures = 0;
+
 			for (;;) {
 				await slot();
 				let response: Response;
+
 				try {
 					response = await fetch(url, {
 						...init,
-						signal: AbortSignal.any([
-							signal,
-							AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-						]),
+						signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
 					});
 				} catch (error) {
 					failures += 1;
+
 					if (signal.aborted || failures >= MAX_ATTEMPTS) throw error;
 					log.warn("request failed, retrying", { error: String(error) });
 					backOff(failures);
 					continue;
 				}
+
 				options.onResponse();
 				respectRateLimitHeaders(response.headers);
 
 				if (response.status === 429) {
 					const body: unknown = await response.json().catch(() => undefined);
-					const until =
-						clock.now() +
-						retryAfterMs(body, response.headers) +
-						RATE_LIMIT_PAD_MS;
+
+					const until = clock.now() + retryAfterMs(body, response.headers) + RATE_LIMIT_PAD_MS;
+
 					limiter.pauseUntil(until);
 					options.onRateLimited(until);
 					continue;
 				}
+
 				if (response.status >= 500) {
 					failures += 1;
+
 					if (failures < MAX_ATTEMPTS) {
 						await response.body?.cancel();
 						log.warn("server error, retrying", { status: response.status });
@@ -150,6 +154,7 @@ export function createDiscordClient(options: {
 						continue;
 					}
 				}
+
 				return read(response);
 			}
 		});
@@ -163,9 +168,11 @@ export function createDiscordClient(options: {
 		input: { query?: Query; body?: unknown } = {},
 	): Promise<z.output<Schema>> {
 		const url = new URL(`${config.apiBase}${path}`);
+
 		for (const [key, value] of Object.entries(input.query ?? {})) {
 			if (value !== undefined) url.searchParams.set(key, String(value));
 		}
+
 		const init = {
 			method,
 			headers: {
@@ -180,9 +187,8 @@ export function createDiscordClient(options: {
 
 		return send(url.href, init, async (response) => {
 			const data: unknown =
-				response.status === 204
-					? undefined
-					: await response.json().catch(() => undefined);
+				response.status === 204 ? undefined : await response.json().catch(() => undefined);
+
 			if (!response.ok) {
 				const error = errorBodySchema.safeParse(data);
 				throw new DiscordApiError(
@@ -191,18 +197,22 @@ export function createDiscordClient(options: {
 					error.data?.code,
 				);
 			}
+
 			const parsed = schema.safeParse(data);
+
 			if (!parsed.success) {
 				throw new Error(
 					`Unexpected response from ${method} ${path}:\n${z.prettifyError(parsed.error)}`,
 				);
 			}
+
 			return parsed.data;
 		});
 	}
 
 	const messagePath = (channelId: string, messageId: string) =>
 		`/channels/${channelId}/messages/${messageId}`;
+
 	const reactionPath = (channelId: string, messageId: string, emoji: string) =>
 		`${messagePath(channelId, messageId)}/reactions/${encodeURIComponent(emoji)}/@me`;
 
@@ -215,8 +225,7 @@ export function createDiscordClient(options: {
 				query: { limit: GUILD_PAGE_SIZE, after },
 			}),
 
-		listDmChannels: () =>
-			request("GET", "/users/@me/channels", z.array(channelSchema)),
+		listDmChannels: () => request("GET", "/users/@me/channels", z.array(channelSchema)),
 
 		/** Includes channels the account cannot read; threads are not listed. */
 		listGuildChannels: (guildId: string) =>
@@ -234,32 +243,21 @@ export function createDiscordClient(options: {
 			position: { before?: string; after?: string; around?: string } = {},
 			limit = MESSAGE_PAGE_SIZE,
 		) =>
-			request(
-				"GET",
-				`/channels/${channelId}/messages`,
-				z.array(messageSchema),
-				{ query: { limit, ...position } },
-			),
+			request("GET", `/channels/${channelId}/messages`, z.array(messageSchema), {
+				query: { limit, ...position },
+			}),
 
 		/** The only way a user account can list threads. Most recently active first. */
-		searchThreads: (
-			channelId: string,
-			page: { archived: boolean; offset: number },
-		) =>
-			request(
-				"GET",
-				`/channels/${channelId}/threads/search`,
-				threadSearchSchema,
-				{
-					query: {
-						archived: page.archived,
-						sort_by: "last_message_time",
-						sort_order: "desc",
-						limit: THREAD_PAGE_SIZE,
-						offset: page.offset,
-					},
+		searchThreads: (channelId: string, page: { archived: boolean; offset: number }) =>
+			request("GET", `/channels/${channelId}/threads/search`, threadSearchSchema, {
+				query: {
+					archived: page.archived,
+					sort_by: "last_message_time",
+					sort_order: "desc",
+					limit: THREAD_PAGE_SIZE,
+					offset: page.offset,
 				},
-			),
+			}),
 
 		/** `nonce` makes a repeated send return the first message instead of posting twice. */
 		createMessage: (
@@ -294,16 +292,13 @@ export function createDiscordClient(options: {
 
 		/** Streams a CDN file to `destination`. Signed URLs need no token, so none is sent. */
 		download: (url: string, destination: string) =>
-			send(
-				url,
-				{ headers: { "User-Agent": config.userAgent } },
-				async (response) => {
-					if (!response.ok) {
-						throw new Error(`Download failed with HTTP ${response.status}`);
-					}
-					await Bun.write(destination, response);
-				},
-			),
+			send(url, { headers: { "User-Agent": config.userAgent } }, async (response) => {
+				if (!response.ok) {
+					throw new Error(`Download failed with HTTP ${response.status}`);
+				}
+
+				await Bun.write(destination, response);
+			}),
 	};
 }
 

@@ -2,29 +2,13 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { count, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../../db";
-import {
-	cancelOutbox,
-	getOutboxItem,
-	listOutbox,
-	type OutboxPayload,
-} from "../../db/outbox";
+import { cancelOutbox, getOutboxItem, listOutbox, type OutboxPayload } from "../../db/outbox";
 import { OUTBOX_STATUS, outbox } from "../../db/schema";
 import { unreadableReason } from "../coverage";
 import { fmtCount, lines, nextPage, pageRange } from "../format";
-import {
-	getAccount,
-	requireGuild,
-	requireMessage,
-	requireMessageChannel,
-} from "../lookup";
+import { getAccount, requireGuild, requireMessage, requireMessageChannel } from "../lookup";
 import { channelPath } from "../names";
-import {
-	follow,
-	loadOutboxNames,
-	outboxLine,
-	outcome,
-	submit,
-} from "../outbox";
+import { follow, loadOutboxNames, outboxLine, outcome, submit } from "../outbox";
 import { idParam, limitParam, offsetParam, waitParam } from "../params";
 import { type Deps, queues, READ_ONLY, ToolError, tool } from "../tool";
 
@@ -43,6 +27,7 @@ function checkContent(content: string) {
 	if (content.trim() === "") {
 		throw new ToolError("`content` is empty. A message needs some text.");
 	}
+
 	if (content.length > MAX_CONTENT_LENGTH) {
 		throw new ToolError(
 			`\`content\` is ${fmtCount(content.length)} characters; Discord allows ${fmtCount(MAX_CONTENT_LENGTH)}. Shorten it or send it as several messages.`,
@@ -54,25 +39,30 @@ function checkContent(content: string) {
 function requireWritableChannel(db: Db, channelId: string) {
 	const row = requireMessageChannel(db, channelId);
 	const { channel } = row;
+
 	if (channel.access !== "ok" || channel.deletedAt !== null) {
 		throw new ToolError(
 			`${channelPath(row)} cannot be written to: ${channel.access === "forbidden" ? "the account has no access to it" : "it no longer exists on Discord"}.`,
 		);
 	}
+
 	return row;
 }
 
 /** A message the archived account wrote itself: the only ones it may change. */
 function requireOwnMessage(db: Db, messageId: string, verb: string) {
 	const message = requireMessage(db, messageId);
+
 	if (message.authorId !== getAccount(db).accountId) {
 		throw new ToolError(
 			`Message ${messageId} was not written by the archived account, so it cannot be ${verb}. Only the account's own messages can be changed.`,
 		);
 	}
+
 	if (message.deletedAt !== null) {
 		throw new ToolError(`Message ${messageId} is already deleted on Discord.`);
 	}
+
 	return message;
 }
 
@@ -98,23 +88,26 @@ export function registerActionTools(server: McpServer, deps: Deps) {
 					"Pass `channel_id` or `guild_id`, not both. Pass neither to sync everything.",
 				);
 			}
+
 			if (channel_id) {
 				const row = requireMessageChannel(db, channel_id);
 				const reason = unreadableReason(row.channel);
+
 				if (reason) {
-					throw new ToolError(
-						`${channelPath(row)} cannot be synced: ${reason}.`,
-					);
+					throw new ToolError(`${channelPath(row)} cannot be synced: ${reason}.`);
 				}
 			}
+
 			if (guild_id) {
 				const guild = requireGuild(db, guild_id);
+
 				if (guild.leftAt !== null || !guild.syncEnabled) {
 					throw new ToolError(
 						`${guild.name} cannot be synced: ${guild.leftAt !== null ? "the account is no longer a member" : "it is excluded from sync"}.`,
 					);
 				}
 			}
+
 			const scope: OutboxPayload<"sync">["scope"] = channel_id
 				? { type: "channel", channelId: channel_id }
 				: guild_id
@@ -125,13 +118,12 @@ export function registerActionTools(server: McpServer, deps: Deps) {
 				kind: "sync",
 				statuses: ["pending", "processing"],
 				limit: 100,
-			}).find(
-				(item) =>
-					item.kind === "sync" && Bun.deepEquals(item.payload.scope, scope),
-			);
+			}).find((item) => item.kind === "sync" && Bun.deepEquals(item.payload.scope, scope));
+
 			const item = running
 				? await follow(deps, running.id, wait_seconds * 1000)
 				: await submit(deps, "sync", { scope }, wait_seconds * 1000);
+
 			return outcome(deps, item);
 		}),
 	);
@@ -143,9 +135,7 @@ export function registerActionTools(server: McpServer, deps: Deps) {
 			description:
 				"Sends a message as the archived account to a channel, thread or DM that is already in the archive, optionally as a reply. It cannot open a new DM: that is deliberate. The message is queued and normally sent within a few seconds; the result has the new message id. If it is still queued when the call returns, do not send it again: check list_outbox.",
 			inputSchema: z.strictObject({
-				channel_id: idParam(
-					"The channel, thread or DM to send to. Find it with list_channels.",
-				),
+				channel_id: idParam("The channel, thread or DM to send to. Find it with list_channels."),
 				content: contentParam,
 				reply_to_message_id: idParam(
 					"Send as a reply to this message, which must be in the same channel.",
@@ -156,14 +146,13 @@ export function registerActionTools(server: McpServer, deps: Deps) {
 		tool(deps, async ({ channel_id, content, reply_to_message_id }) => {
 			const row = requireWritableChannel(db, channel_id);
 			checkContent(content);
-			if (
-				reply_to_message_id &&
-				requireMessage(db, reply_to_message_id).channelId !== channel_id
-			) {
+
+			if (reply_to_message_id && requireMessage(db, reply_to_message_id).channelId !== channel_id) {
 				throw new ToolError(
 					`Message ${reply_to_message_id} is not in ${channelPath(row)}. A reply has to go to the channel of the message it replies to.`,
 				);
 			}
+
 			const item = await submit(
 				deps,
 				"send_message",
@@ -174,6 +163,7 @@ export function registerActionTools(server: McpServer, deps: Deps) {
 				},
 				ACTION_WAIT_MS,
 			);
+
 			return outcome(deps, item);
 		}),
 	);
@@ -185,9 +175,7 @@ export function registerActionTools(server: McpServer, deps: Deps) {
 			description:
 				"Replaces the text of a message the archived account wrote itself. Messages by other people cannot be edited. Queued and normally applied within a few seconds.",
 			inputSchema: z.strictObject({
-				message_id: idParam(
-					"The message to edit. It must be the account's own.",
-				),
+				message_id: idParam("The message to edit. It must be the account's own."),
 				content: contentParam,
 			}),
 			annotations: queues({ destructive: true, idempotent: true }),
@@ -195,12 +183,14 @@ export function registerActionTools(server: McpServer, deps: Deps) {
 		tool(deps, async ({ message_id, content }) => {
 			const message = requireOwnMessage(db, message_id, "edited");
 			checkContent(content);
+
 			const item = await submit(
 				deps,
 				"edit_message",
 				{ channelId: message.channelId, messageId: message_id, content },
 				ACTION_WAIT_MS,
 			);
+
 			return outcome(deps, item);
 		}),
 	);
@@ -212,20 +202,20 @@ export function registerActionTools(server: McpServer, deps: Deps) {
 			description:
 				"Deletes a message the archived account wrote itself from Discord. This cannot be undone. Messages by other people cannot be deleted. Queued and normally applied within a few seconds.",
 			inputSchema: z.strictObject({
-				message_id: idParam(
-					"The message to delete. It must be the account's own.",
-				),
+				message_id: idParam("The message to delete. It must be the account's own."),
 			}),
 			annotations: queues({ destructive: true, idempotent: true }),
 		},
 		tool(deps, async ({ message_id }) => {
 			const message = requireOwnMessage(db, message_id, "deleted");
+
 			const item = await submit(
 				deps,
 				"delete_message",
 				{ channelId: message.channelId, messageId: message_id },
 				ACTION_WAIT_MS,
 			);
+
 			return outcome(deps, item);
 		}),
 	);
@@ -247,9 +237,7 @@ export function registerActionTools(server: McpServer, deps: Deps) {
 				remove: z
 					.boolean()
 					.default(false)
-					.describe(
-						"True to remove the account's reaction instead of adding it.",
-					),
+					.describe("True to remove the account's reaction instead of adding it."),
 			}),
 			annotations: queues({ destructive: false, idempotent: true }),
 		},
@@ -260,13 +248,16 @@ export function registerActionTools(server: McpServer, deps: Deps) {
 					`${JSON.stringify(emoji)} is an emoji name. Pass the emoji character itself (👍), or \`name:id\` for a custom emoji.`,
 				);
 			}
+
 			const message = requireMessage(db, message_id);
+
 			const item = await submit(
 				deps,
 				remove ? "remove_reaction" : "add_reaction",
 				{ channelId: message.channelId, messageId: message_id, emoji },
 				ACTION_WAIT_MS,
 			);
+
 			return outcome(deps, item);
 		}),
 	);
@@ -278,10 +269,7 @@ export function registerActionTools(server: McpServer, deps: Deps) {
 			description:
 				"Lists the actions queued for Discord (sync, send, edit, delete, react, attachment downloads), newest first, with their status and their result or error. Use it to follow an action that was still pending when its tool returned, or to see what was sent recently. Next: cancel_outbox outbox_id=… withdraws one that has not started.",
 			inputSchema: z.strictObject({
-				status: z
-					.enum(OUTBOX_STATUS)
-					.optional()
-					.describe("Only items with this status."),
+				status: z.enum(OUTBOX_STATUS).optional().describe("Only items with this status."),
 				limit: limitParam(20, 100),
 				offset: offsetParam,
 			}),
@@ -289,13 +277,15 @@ export function registerActionTools(server: McpServer, deps: Deps) {
 		},
 		tool(deps, ({ status, limit, offset }) => {
 			const where = status ? eq(outbox.status, status) : undefined;
-			const total =
-				db.select({ n: count() }).from(outbox).where(where).get()?.n ?? 0;
+
+			const total = db.select({ n: count() }).from(outbox).where(where).get()?.n ?? 0;
+
 			const items = listOutbox(db, {
 				statuses: status && [status],
 				limit,
 				offset,
 			});
+
 			const names = loadOutboxNames(db, items);
 			const now = Date.now();
 

@@ -25,15 +25,19 @@ const shutdown = new AbortController();
 const guild = fake.addGuild({ name: "Babel HQ" });
 const general = fake.addChannel(guild.id, { name: "general" });
 const alice = fake.addUser("alice");
+
 const notes = fake.addAttachment({
 	filename: "notes.txt",
 	data: "remember the milk",
 });
+
 fake.addMessages(general.id, 120);
+
 fake.addMessage(general.id, {
 	author: alice,
 	content: "the quarterly report is ready",
 });
+
 fake.addMessage(general.id, {
 	author: alice,
 	content: "notes attached",
@@ -52,12 +56,14 @@ beforeAll(async () => {
 		}),
 		requestIntervalMs: 5,
 	};
+
 	const daemon = await startDaemon({
 		config,
 		db,
 		log: silentLog,
 		signal: shutdown.signal,
 	});
+
 	stopped = daemon.run();
 	({ call } = await connect({
 		db,
@@ -75,16 +81,14 @@ afterAll(async () => {
 });
 
 /** Polls a tool until its output matches: the initial sync runs in the background. */
-async function eventually(
-	tool: string,
-	args: Record<string, unknown>,
-	pattern: RegExp,
-) {
+async function eventually(tool: string, args: Record<string, unknown>, pattern: RegExp) {
 	for (let attempt = 0; attempt < 100; attempt += 1) {
 		const result = await call(tool, args);
+
 		if (pattern.test(result.text)) return result.text;
 		await Bun.sleep(50);
 	}
+
 	throw new Error(`${tool} never matched ${pattern}`);
 }
 
@@ -94,6 +98,7 @@ test("the first start archives the account in the background, and the archive is
 		{},
 		/History backfill: 1 of 1 readable message channel complete/,
 	);
+
 	const hits = await call("search_messages", { query: "quarterly report" });
 
 	expect(status).toContain(fake.me.username);
@@ -135,6 +140,7 @@ test("a message sent through the MCP is delivered by the daemon and readable aft
 		channel_id: general.id,
 		limit: 2,
 	});
+
 	expect(transcript.text).toContain("thanks, on my way");
 });
 

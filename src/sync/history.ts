@@ -45,13 +45,11 @@ export async function readChannel<T>(
 		return await read();
 	} catch (error) {
 		const access = inaccessible(error);
+
 		if (!access) throw error;
-		ctx.db
-			.update(channels)
-			.set({ access })
-			.where(eq(channels.id, channelId))
-			.run();
+		ctx.db.update(channels).set({ access }).where(eq(channels.id, channelId)).run();
 		ctx.log.info("channel is not readable", { channelId, access });
+
 		return undefined;
 	}
 }
@@ -59,8 +57,11 @@ export async function readChannel<T>(
 /** How Discord says "you cannot read this": the access value to record, if the error is one. */
 export function inaccessible(error: unknown) {
 	if (!(error instanceof DiscordApiError)) return undefined;
+
 	if (error.status === 403) return "forbidden" as const;
+
 	if (error.status === 404) return "not_found" as const;
+
 	return undefined;
 }
 
@@ -79,18 +80,15 @@ export async function fetchHistoryPage(
 	channel: Channel,
 	direction: "head" | "backfill",
 ): Promise<{ stored: number; more: boolean } | undefined> {
-	const cursor =
-		direction === "head" ? channel.newestSyncedId : channel.oldestSyncedId;
+	const cursor = direction === "head" ? channel.newestSyncedId : channel.oldestSyncedId;
+
 	const position =
-		cursor === null
-			? {}
-			: direction === "head"
-				? { after: cursor }
-				: { before: cursor };
+		cursor === null ? {} : direction === "head" ? { after: cursor } : { before: cursor };
 
 	const page = await readChannel(ctx, channel.id, () =>
 		ctx.discord.listMessages(channel.id, position),
 	);
+
 	if (!page) return undefined;
 
 	const now = ctx.clock.now();
@@ -110,9 +108,7 @@ export async function fetchHistoryPage(
 					// Once caught up, everything up to Discord's last_message_id is stored,
 					// even if that message itself was deleted. Without this the channel
 					// would look behind, and be fetched again, on every sync.
-					newestSyncedId: more
-						? newest
-						: newerOf(newest ?? cursor, channel.lastMessageId),
+					newestSyncedId: more ? newest : newerOf(newest ?? cursor, channel.lastMessageId),
 					// The first page reaches back to the first message only when it is not full.
 					...(cursor === null && { backfillComplete: !full }),
 				};
@@ -129,6 +125,7 @@ export async function fetchHistoryPage(
 		direction,
 		messages: page.length,
 	});
+
 	return { stored: page.length, more };
 }
 

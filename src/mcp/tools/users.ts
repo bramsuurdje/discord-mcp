@@ -51,22 +51,17 @@ export function registerUserTools(server: McpServer, deps: Deps) {
 			description:
 				"Finds people by part of their username or display name, most active first. Each line has the user id (for `author_id` and `mentions_user_id` in search_messages), how many of their messages are stored, and the DM channel with them when there is one. Next: get_user user_id=… for a profile, read_messages channel_id=<DM channel> to read the DM.",
 			inputSchema: z.strictObject({
-				query: z
-					.string()
-					.min(1)
-					.describe("Part of a username or display name, case-insensitive."),
+				query: z.string().min(1).describe("Part of a username or display name, case-insensitive."),
 				limit: limitParam(20, 100),
 				offset: offsetParam,
 			}),
 			annotations: READ_ONLY,
 		},
 		tool(deps, ({ query, limit, offset }) => {
-			const where = or(
-				contains(users.username, query),
-				contains(users.globalName, query),
-			);
-			const total =
-				db.select({ n: count() }).from(users).where(where).get()?.n ?? 0;
+			const where = or(contains(users.username, query), contains(users.globalName, query));
+
+			const total = db.select({ n: count() }).from(users).where(where).get()?.n ?? 0;
+
 			const page = db
 				.select({ user: users, messages: messageCount.mapWith(Number) })
 				.from(users)
@@ -75,6 +70,7 @@ export function registerUserTools(server: McpServer, deps: Deps) {
 				.limit(limit)
 				.offset(offset)
 				.all();
+
 			const dms = dmChannelIds(
 				db,
 				page.map((row) => row.user.id),
@@ -109,6 +105,7 @@ export function registerUserTools(server: McpServer, deps: Deps) {
 		tool(deps, ({ user_id }) => {
 			const user = requireUser(db, user_id);
 			const byUser = eq(messages.authorId, user.id);
+
 			const stored = db
 				.select({
 					n: count(),
@@ -118,6 +115,7 @@ export function registerUserTools(server: McpServer, deps: Deps) {
 				.from(messages)
 				.where(byUser)
 				.get();
+
 			const topChannels = db
 				.select({ channelId: messages.channelId, n: count() })
 				.from(messages)
@@ -126,29 +124,27 @@ export function registerUserTools(server: McpServer, deps: Deps) {
 				.orderBy(desc(sql`count(*)`))
 				.limit(TOP_CHANNELS)
 				.all();
+
 			const channelNames = loadChannels(
 				db,
 				topChannels.map((row) => row.channelId),
 			);
+
 			const dm = dmChannelIds(db, [user.id]).get(user.id);
 
 			return lines(
 				fields(userLabel(user), user.bot && "bot"),
-				user.avatar &&
-					`Avatar: https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png`,
+				user.avatar && `Avatar: https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png`,
 				`Messages: ${fields(
 					`${plural(stored?.n ?? 0, "message")} stored`,
 					stored?.first && `first ${sentAt(stored.first)}`,
 					stored?.last && `last ${sentAt(stored.last)} UTC`,
 				)}`,
-				dm
-					? `DM: channel ${dm} (read_messages channel_id=${dm})`
-					: "DM: none in the archive",
+				dm ? `DM: channel ${dm} (read_messages channel_id=${dm})` : "DM: none in the archive",
 				topChannels.length > 0 &&
 					`Most active in: ${fields(
 						...topChannels.map(
-							(row) =>
-								`${channelRefOf(channelNames, row.channelId)} ${plural(row.n, "message")}`,
+							(row) => `${channelRefOf(channelNames, row.channelId)} ${plural(row.n, "message")}`,
 						),
 					)}`,
 			);

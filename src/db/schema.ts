@@ -105,10 +105,7 @@ export const channels = sqliteTable(
 		/** Last completed scan for threads under this channel. */
 		threadsScannedAt: int("threads_scanned_at"),
 	},
-	(t) => [
-		index("channels_guild_idx").on(t.guildId),
-		index("channels_parent_idx").on(t.parentId),
-	],
+	(t) => [index("channels_guild_idx").on(t.guildId), index("channels_parent_idx").on(t.parentId)],
 );
 
 /** Members of DMs and group DMs, excluding the synced account itself. */
@@ -227,13 +224,7 @@ export const messageMentions = sqliteTable(
 	],
 );
 
-export const OUTBOX_STATUS = [
-	"pending",
-	"processing",
-	"done",
-	"failed",
-	"cancelled",
-] as const;
+export const OUTBOX_STATUS = ["pending", "processing", "done", "failed", "cancelled"] as const;
 
 /**
  * Everything that needs a request to Discord on behalf of an MCP client.
@@ -249,9 +240,7 @@ export const outbox = sqliteTable(
 			.$defaultFn(() => sql`NULL`),
 		kind: text("kind").notNull(),
 		payload: text("payload", { mode: "json" }).notNull(),
-		status: text("status", { enum: OUTBOX_STATUS })
-			.notNull()
-			.default("pending"),
+		status: text("status", { enum: OUTBOX_STATUS }).notNull().default("pending"),
 		result: text("result", { mode: "json" }),
 		error: text("error"),
 		createdAt: int("created_at").notNull(),

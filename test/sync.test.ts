@@ -1,25 +1,20 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { enqueue, getOutboxItem } from "../src/db/outbox";
-import {
-	channelRecipients,
-	channels,
-	guilds,
-	messages,
-	roles,
-	syncState,
-} from "../src/db/schema";
+import { channelRecipients, channels, guilds, messages, roles, syncState } from "../src/db/schema";
 import { CHANNEL_TYPE } from "../src/discord/schemas";
 import { createHarness, type Harness, HOUR_MS } from "./harness";
 
 let h: Harness;
+
 beforeEach(() => {
 	h = createHarness();
 });
+
 afterEach(() => h.close());
 
-const channelRow = (id: string) =>
-	h.db.select().from(channels).where(eq(channels.id, id)).get();
+const channelRow = (id: string) => h.db.select().from(channels).where(eq(channels.id, id)).get();
+
 const storedIds = (channelId: string) =>
 	h.db
 		.select({ id: messages.id })
@@ -32,15 +27,16 @@ const storedIds = (channelId: string) =>
 /** `ids[index]`, counting from the end when negative. Fails instead of yielding undefined. */
 function at(ids: string[], index: number) {
 	const id = ids.at(index);
+
 	if (id === undefined) throw new Error(`No id at index ${index}`);
+
 	return id;
 }
 
 /** Requests sent since `mark`, as "METHOD /path". */
 const sentSince = (mark: number) =>
-	h.fake.requests
-		.slice(mark)
-		.map((request) => `${request.method} ${request.path}`);
+	h.fake.requests.slice(mark).map((request) => `${request.method} ${request.path}`);
+
 /** The positions asked of a channel's history: `{}` for the newest page. */
 const historyRequests = (channelId: string, mark = 0) =>
 	h.fake.requests
@@ -55,6 +51,7 @@ async function sync(
 ) {
 	const id = enqueue(h.db, "sync", { scope });
 	await daemon.drain();
+
 	return getOutboxItem(h.db, id);
 }
 
@@ -88,9 +85,7 @@ test("the first start archives a channel completely, and later syncs fetch only 
 
 	const item = await sync(daemon);
 
-	expect(historyRequests(channel.id, mark)).toEqual([
-		{ after: at(seeded, -1) },
-	]);
+	expect(historyRequests(channel.id, mark)).toEqual([{ after: at(seeded, -1) }]);
 	expect(item).toMatchObject({
 		status: "done",
 		// Guild list, DM list, the guild's channels, and the one page of messages.
@@ -125,10 +120,9 @@ test("a channel the account cannot read is marked forbidden and never requested 
 	const hidden = h.fake.addChannel(guild.id, { readable: false });
 	const open = h.fake.addChannel(guild.id);
 	h.fake.addMessages(open.id, 5);
+
 	const toHidden = () =>
-		h.fake.requests.filter((request) =>
-			request.path.startsWith(`/channels/${hidden.id}/`),
-		);
+		h.fake.requests.filter((request) => request.path.startsWith(`/channels/${hidden.id}/`));
 
 	const daemon = await h.start();
 	await daemon.drain();
@@ -151,10 +145,9 @@ test("a text channel whose threads cannot be listed stays readable", async () =>
 		status: 403,
 		body: { message: "Missing Access", code: 50001 },
 	});
+
 	const searches = () =>
-		h.fake.requests.filter((request) =>
-			request.path.endsWith("/threads/search"),
-		);
+		h.fake.requests.filter((request) => request.path.endsWith("/threads/search"));
 
 	const daemon = await h.start();
 	await daemon.drain();
@@ -191,21 +184,26 @@ test("DMs are synced before guild channels, and backfill deepens channels evenly
 	const b = h.fake.addChannel(guild.id, { name: "b" });
 	const friend = h.fake.addUser("friend");
 	const dm = h.fake.addDm(friend);
+
 	for (let i = 0; i < 250; i++) {
 		h.fake.addMessage(a.id);
 		h.fake.addMessage(b.id);
 	}
+
 	h.fake.addMessages(dm.id, 150);
 
 	await (await h.start()).drain();
 
 	const names = { [dm.id]: "dm", [a.id]: "a", [b.id]: "b" };
+
 	const order = h.fake.requests
 		.filter((request) => request.path.endsWith("/messages"))
 		.map((request) => {
 			const id = request.path.split("/")[2] ?? "";
+
 			return `${names[id]} ${request.query.before ? "backfill" : "head"}`;
 		});
+
 	expect(order).toEqual([
 		"dm head",
 		"b head",
@@ -217,11 +215,7 @@ test("DMs are synced before guild channels, and backfill deepens channels evenly
 		"a backfill",
 	]);
 	expect(
-		h.db
-			.select()
-			.from(channelRecipients)
-			.where(eq(channelRecipients.channelId, dm.id))
-			.all(),
+		h.db.select().from(channelRecipients).where(eq(channelRecipients.channelId, dm.id)).all(),
 	).toEqual([{ channelId: dm.id, userId: friend.id }]);
 });
 
@@ -254,7 +248,9 @@ test("a repeated thread scan waits for the interval and stops at the first uncha
 	const guild = h.fake.addGuild();
 	const forum = h.fake.addChannel(guild.id, { type: CHANNEL_TYPE.forum });
 	const threads = Array.from({ length: 60 }, () => h.fake.addThread(forum.id));
+
 	for (const thread of threads) h.fake.addMessage(thread.id);
+
 	const scans = (mark: number) =>
 		h.fake.requests
 			.slice(mark)
@@ -282,10 +278,7 @@ test("a repeated thread scan waits for the interval and stops at the first uncha
 	mark = h.fake.requests.length;
 	const item = await sync(daemon);
 
-	expect(scans(mark)).toEqual([
-		"archived=false offset=0",
-		"archived=true offset=0",
-	]);
+	expect(scans(mark)).toEqual(["archived=false offset=0", "archived=true offset=0"]);
 	expect(item?.result).toMatchObject({ newMessages: 1, channelsUpdated: 1 });
 	expect(storedIds(created.id)).toHaveLength(1);
 });
@@ -294,14 +287,17 @@ test("excluded guilds, channels, categories and DMs are listed but never fetched
 	const skippedGuild = h.fake.addGuild();
 	const inSkippedGuild = h.fake.addChannel(skippedGuild.id);
 	const guild = h.fake.addGuild();
+
 	const category = h.fake.addChannel(guild.id, {
 		type: CHANNEL_TYPE.category,
 	});
+
 	const inCategory = h.fake.addChannel(guild.id, { parentId: category.id });
 	const excluded = h.fake.addChannel(guild.id);
 	const included = h.fake.addChannel(guild.id);
 	const dm = h.fake.addDm(h.fake.addUser("friend"));
 	const all = [inSkippedGuild, inCategory, excluded, included, dm];
+
 	for (const channel of all) h.fake.addMessages(channel.id, 2);
 
 	const daemon = await h.start({
@@ -309,11 +305,13 @@ test("excluded guilds, channels, categories and DMs are listed but never fetched
 		SYNC_EXCLUDE_CHANNELS: `${category.id}, ${excluded.id}`,
 		SYNC_DMS: "false",
 	});
+
 	await daemon.drain();
 
 	const enabled = Object.fromEntries(
 		all.map((channel) => [channel.id, channelRow(channel.id)?.syncEnabled]),
 	);
+
 	expect(enabled).toEqual({
 		[inSkippedGuild.id]: undefined,
 		[inCategory.id]: false,
@@ -332,6 +330,7 @@ test("excluded guilds, channels, categories and DMs are listed but never fetched
 		type: "channel",
 		channelId: excluded.id,
 	});
+
 	expect(forced).toMatchObject({
 		status: "failed",
 		error: expect.stringContaining("excluded from sync"),
@@ -346,15 +345,18 @@ test("a changed configuration applies on restart, before any request", async () 
 	h.fake.addMessages(channel.id, 350);
 	h.fake.addMessages(thread.id, 350);
 	const daemon = await h.start();
+
 	// Stop right after the initial sync, with history left to backfill.
 	while (h.db.select().from(syncState).get()?.discoveredAt === null) {
 		await daemon.step();
 	}
 
 	const mark = h.fake.requests.length;
+
 	const restarted = await h.start({
 		SYNC_EXCLUDE_CHANNELS: `${channel.id},${forum.id}`,
 	});
+
 	await restarted.drain();
 
 	expect(sentSince(mark)).toEqual(["GET /users/@me"]);
@@ -368,19 +370,15 @@ test("a restart resumes backfill but does not catch up on its own", async () => 
 	const channel = h.fake.addChannel(guild.id);
 	const seeded = h.fake.addMessages(channel.id, 250).map((m) => m.id);
 	const daemon = await h.start();
+
 	while (historyRequests(channel.id).length < 2) await daemon.step();
 
 	h.fake.addMessages(channel.id, 5);
 	const mark = h.fake.requests.length;
 	await (await h.start()).drain();
 
-	expect(sentSince(mark)).toEqual([
-		"GET /users/@me",
-		`GET /channels/${channel.id}/messages`,
-	]);
-	expect(historyRequests(channel.id, mark)).toEqual([
-		{ before: at(seeded, 50) },
-	]);
+	expect(sentSince(mark)).toEqual(["GET /users/@me", `GET /channels/${channel.id}/messages`]);
+	expect(historyRequests(channel.id, mark)).toEqual([{ before: at(seeded, 50) }]);
 	expect(storedIds(channel.id)).toEqual(seeded);
 });
 
@@ -391,9 +389,11 @@ test("guilds that were left and channels that were deleted are flagged, and thei
 	const deleted = h.fake.addChannel(guild.id);
 	const kept = h.fake.addChannel(guild.id);
 	const threadOfDeleted = h.fake.addThread(deleted.id);
+
 	for (const channel of [inLeft, deleted, kept]) {
 		h.fake.addMessages(channel.id, 2);
 	}
+
 	const daemon = await h.start();
 	await daemon.drain();
 
@@ -401,11 +401,8 @@ test("guilds that were left and channels that were deleted are flagged, and thei
 	h.fake.removeChannel(deleted.id);
 	await sync(daemon);
 
-	const leftRow = h.db
-		.select()
-		.from(guilds)
-		.where(eq(guilds.id, left.id))
-		.get();
+	const leftRow = h.db.select().from(guilds).where(eq(guilds.id, left.id)).get();
+
 	expect(leftRow?.leftAt).not.toBeNull();
 	expect(channelRow(inLeft.id)?.deletedAt).not.toBeNull();
 	expect(channelRow(deleted.id)?.deletedAt).not.toBeNull();
@@ -441,6 +438,7 @@ test("a channel sync forces a fetch and re-checks a channel that was inaccessibl
 		type: "channel",
 		channelId: "111111111111111111",
 	});
+
 	expect(unknown).toMatchObject({
 		status: "failed",
 		error: expect.stringContaining("not in the archive"),
@@ -486,6 +484,7 @@ test("a guild sync refreshes only that guild", async () => {
 test("embed text, attachment names and forwarded content are searchable", async () => {
 	const guild = h.fake.addGuild();
 	const channel = h.fake.addChannel(guild.id);
+
 	const message = h.fake.addMessage(channel.id, {
 		content: "look at this",
 		embeds: [
@@ -495,28 +494,21 @@ test("embed text, attachment names and forwarded content are searchable", async 
 				fields: [{ name: "Status", value: "wombat approved" }],
 			},
 		],
-		attachments: [
-			h.fake.addAttachment({ filename: "ledger.csv", data: "a,b" }),
-		],
+		attachments: [h.fake.addAttachment({ filename: "ledger.csv", data: "a,b" })],
 		message_snapshots: [{ message: { content: "forwarded platypus" } }],
 	});
 
 	await (await h.start()).drain();
 
-	const stored = h.db
-		.select()
-		.from(messages)
-		.where(eq(messages.id, message.id))
-		.get();
+	const stored = h.db.select().from(messages).where(eq(messages.id, message.id)).get();
+
 	expect(stored).toMatchObject({ attachmentCount: 1, embedCount: 1 });
 	// Raw parts keep the fields we do not model.
-	expect(stored?.extra?.embeds).toEqual([
-		expect.objectContaining({ url: "https://example.com" }),
-	]);
+	expect(stored?.extra?.embeds).toEqual([expect.objectContaining({ url: "https://example.com" })]);
+
 	for (const term of ["zebra", "wombat", "ledger", "platypus"]) {
-		const hits = h.db.all(
-			sql`SELECT rowid FROM messages_fts WHERE messages_fts MATCH ${term}`,
-		);
+		const hits = h.db.all(sql`SELECT rowid FROM messages_fts WHERE messages_fts MATCH ${term}`);
+
 		expect(hits).toHaveLength(1);
 	}
 });

@@ -19,9 +19,7 @@ import { ToolError } from "./tool";
 export const SEARCH_GRAMMAR =
 	'Query grammar: words are ANDed (`deploy friday`); `"exact phrase"`; `prefix*`; `a OR b`; `-excluded` or `-"excluded phrase"`. Matching ignores case and diacritics, and is on whole words unless you use `*`.';
 
-type Token =
-	| { type: "or" }
-	| { type: "term"; text: string; prefix: boolean; excluded: boolean };
+type Token = { type: "or" } | { type: "term"; text: string; prefix: boolean; excluded: boolean };
 
 // An optionally excluded "quoted phrase" (the closing quote is optional), or a
 // bare word. Neither capture can contain a double quote.
@@ -31,6 +29,7 @@ const SEARCHABLE = /[\p{L}\p{N}]/u;
 
 function tokenize(input: string): Token[] {
 	const tokens: Token[] = [];
+
 	for (const [, minus, phrase, word = ""] of input.matchAll(TOKEN)) {
 		if (phrase !== undefined) {
 			tokens.push({
@@ -52,9 +51,8 @@ function tokenize(input: string): Token[] {
 			});
 		}
 	}
-	return tokens.filter(
-		(token) => token.type === "or" || SEARCHABLE.test(token.text),
-	);
+
+	return tokens.filter((token) => token.type === "or" || SEARCHABLE.test(token.text));
 }
 
 /** Compiles a search_messages query into an FTS5 MATCH expression. */
@@ -69,12 +67,16 @@ export function compileSearchQuery(input: string): string {
 			joinNext = groups.length > 0;
 			continue;
 		}
+
 		const term = `"${token.text}"${token.prefix ? "*" : ""}`;
+
 		if (token.excluded) {
 			excluded.push(term);
 			continue;
 		}
+
 		const group = joinNext ? groups.at(-1) : undefined;
+
 		if (group) group.push(term);
 		else groups.push([term]);
 		joinNext = false;
@@ -87,12 +89,9 @@ export function compileSearchQuery(input: string): string {
 	}
 
 	const required = groups
-		.map((group) =>
-			group.length > 1 ? `(${group.join(" OR ")})` : group.join(),
-		)
+		.map((group) => (group.length > 1 ? `(${group.join(" OR ")})` : group.join()))
 		.join(" AND ");
+
 	// NOT binds tighter than AND in FTS5, hence the parentheses.
-	return excluded.length > 0
-		? [`(${required})`, ...excluded].join(" NOT ")
-		: required;
+	return excluded.length > 0 ? [`(${required})`, ...excluded].join(" NOT ") : required;
 }

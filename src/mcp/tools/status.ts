@@ -40,6 +40,7 @@ const BACKFILL_SHOWN = 8;
 function daemonLine(account: Account, now: number) {
 	const health = daemonHealth(account, now);
 	const heartbeat = `heartbeat ${fmtAgo(account.heartbeatAt, now)}`;
+
 	switch (health.state) {
 		case "running":
 			return `Daemon: running · ${heartbeat}`;
@@ -69,6 +70,7 @@ export function registerStatusTools(server: McpServer, deps: Deps) {
 			const account = getAccount(db);
 
 			const guildCount = db.select({ n: count() }).from(guilds).get()?.n ?? 0;
+
 			const channelsByType = new Map(
 				db
 					.select({ type: channels.type, n: count() })
@@ -77,8 +79,10 @@ export function registerStatusTools(server: McpServer, deps: Deps) {
 					.all()
 					.map((row) => [row.type, row.n]),
 			);
+
 			const channelCount = (types: readonly number[]) =>
 				types.reduce((sum, type) => sum + (channelsByType.get(type) ?? 0), 0);
+
 			const stored = db
 				.select({
 					n: count(),
@@ -93,13 +97,13 @@ export function registerStatusTools(server: McpServer, deps: Deps) {
 				.from(channels)
 				.where(inArray(channels.type, MESSAGE_CHANNEL_TYPES))
 				.all();
-			const readable = messageChannels.filter(
-				(channel) => !unreadableReason(channel),
-			);
-			const backfilling = readable.filter(
-				(channel) => !channel.backfillComplete,
-			);
+
+			const readable = messageChannels.filter((channel) => !unreadableReason(channel));
+
+			const backfilling = readable.filter((channel) => !channel.backfillComplete);
+
 			const behind = readable.filter(isBehind);
+
 			const backfillingShown = channelRows(db)
 				.where(
 					inArray(
@@ -120,10 +124,7 @@ export function registerStatusTools(server: McpServer, deps: Deps) {
 					.where(
 						or(
 							inArray(outbox.status, ["pending", "processing"]),
-							and(
-								eq(outbox.status, "failed"),
-								gt(outbox.createdAt, now - DAY_MS),
-							),
+							and(eq(outbox.status, "failed"), gt(outbox.createdAt, now - DAY_MS)),
 						),
 					)
 					.groupBy(outbox.status)
@@ -145,9 +146,7 @@ export function registerStatusTools(server: McpServer, deps: Deps) {
 					plural(guildCount, "guild"),
 					`${plural(channelCount([...channelsByType.keys()]), "channel")} (${plural(channelCount(CHANNEL_KINDS.dm), "DM")}, ${plural(channelCount(CHANNEL_KINDS.thread), "thread")})`,
 					plural(stored?.n ?? 0, "message"),
-					stored?.oldest &&
-						stored.newest &&
-						`${sentOn(stored.oldest)} → ${sentOn(stored.newest)}`,
+					stored?.oldest && stored.newest && `${sentOn(stored.oldest)} → ${sentOn(stored.newest)}`,
 				)}`,
 				`History backfill: ${fields(
 					`${fmtCount(readable.length - backfilling.length)} of ${plural(readable.length, "readable message channel")} complete`,
@@ -156,9 +155,7 @@ export function registerStatusTools(server: McpServer, deps: Deps) {
 				)}`,
 				backfilling.length > 0 &&
 					`Still fetching history (${backfillingShown.length} of ${fmtCount(backfilling.length)}, most active first):`,
-				...backfillingShown.map(
-					(row) => `  ${channelRef(row)} · ${syncMarker(row.channel)}`,
-				),
+				...backfillingShown.map((row) => `  ${channelRef(row)} · ${syncMarker(row.channel)}`),
 				behind.length > 0 &&
 					`Freshness: ${plural(behind.length, "channel")} had newer messages on Discord than stored at the last full sync. Call sync to catch up.`,
 				`Outbox: ${fields(
@@ -197,6 +194,7 @@ export function registerStatusTools(server: McpServer, deps: Deps) {
 					.all()
 					.map((row) => [row.guildId, row]),
 			);
+
 			const messageCounts = new Map(
 				db
 					.select({ guildId: channels.guildId, n: count() })
@@ -206,11 +204,13 @@ export function registerStatusTools(server: McpServer, deps: Deps) {
 					.all()
 					.map((row) => [row.guildId, row.n]),
 			);
+
 			// A null guild id is the group of all DMs.
-			const activity = (guildId: string | null) =>
-				channelStats.get(guildId) ?? NO_ACTIVITY;
+			const activity = (guildId: string | null) => channelStats.get(guildId) ?? NO_ACTIVITY;
+
 			const describe = (guildId: string | null) => {
 				const stats = channelStats.get(guildId);
+
 				return fields(
 					plural(stats?.channels ?? 0, "channel"),
 					plural(messageCounts.get(guildId) ?? 0, "message"),
@@ -224,6 +224,7 @@ export function registerStatusTools(server: McpServer, deps: Deps) {
 				.from(guilds)
 				.all()
 				.toSorted((a, b) => mostActiveFirst(activity(a.id), activity(b.id)));
+
 			const page = all.slice(offset, offset + limit);
 
 			return lines(

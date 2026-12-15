@@ -24,17 +24,14 @@ export const systemClock: Clock = {
  * Because a task keeps the gate until it settles, a request that is retried
  * (429, 5xx) is retried before anything else is sent.
  */
-export function createLimiter(options: {
-	intervalMs: number;
-	clock: Clock;
-	signal?: AbortSignal;
-}) {
+export function createLimiter(options: { intervalMs: number; clock: Clock; signal?: AbortSignal }) {
 	const { intervalMs, clock, signal } = options;
 	let tail: Promise<unknown> = Promise.resolve();
 	let nextStartAt = 0;
 
 	async function slot() {
 		const wait = nextStartAt - clock.now();
+
 		if (wait > 0) await clock.sleep(wait, signal);
 		nextStartAt = clock.now() + intervalMs;
 	}
@@ -43,6 +40,7 @@ export function createLimiter(options: {
 		run<T>(task: (slot: () => Promise<void>) => Promise<T>): Promise<T> {
 			const result = tail.then(() => task(slot));
 			tail = result.catch(() => {});
+
 			return result;
 		},
 		/** Holds back the next attempt until `time` (rate limits, backoff). */

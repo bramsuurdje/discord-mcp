@@ -18,15 +18,7 @@ import { z } from "zod";
 import { messageMentions, messages } from "../../db/schema";
 import { headStatus, historyStatus, storedMessages } from "../coverage";
 import { channelsOfGuild, dmChannels } from "../filters";
-import {
-	fields,
-	fmtTime,
-	lines,
-	nextPage,
-	oneLine,
-	pageRange,
-	plural,
-} from "../format";
+import { fields, fmtTime, lines, nextPage, oneLine, pageRange, plural } from "../format";
 import {
 	requireChannel,
 	requireGuild,
@@ -44,22 +36,9 @@ import {
 	referenceVerb,
 } from "../message-view";
 import { channelRef, underChannelHeaders, userLabel } from "../names";
-import {
-	idParam,
-	limitParam,
-	offsetParam,
-	timeParam,
-	userParam,
-} from "../params";
+import { idParam, limitParam, offsetParam, timeParam, userParam } from "../params";
 import { compileSearchQuery, SEARCH_GRAMMAR } from "../search-query";
-import {
-	parseTimePoint,
-	pointId,
-	sentAfter,
-	sentAt,
-	sentBefore,
-	sentRange,
-} from "../time";
+import { parseTimePoint, pointId, sentAfter, sentAt, sentBefore, sentRange } from "../time";
 import { type Deps, READ_ONLY, ToolError, tool } from "../tool";
 
 const FTS = sql`messages_fts`;
@@ -77,9 +56,7 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 			description:
 				"Reads a channel, DM or thread as a transcript, oldest message first. Without a position it returns the latest messages. `before` pages backwards, `after` pages forwards (add `before` to bound the range), `around` shows the context of a message or moment. Each line is `[message id] HH:MM author: content`, under a header per day, followed by indented lines for the reply target, files (`[file <attachment id>]`), embeds and reactions. The output ends with the cursors for the older and newer page, or says that the stored history ends there and whether more exists on Discord. Next: get_message for one message in full, get_attachment for a file, sync channel_id=… when newer messages are missing.",
 			inputSchema: z.strictObject({
-				channel_id: idParam(
-					"The channel, DM or thread to read. Find it with list_channels.",
-				),
+				channel_id: idParam("The channel, DM or thread to read. Find it with list_channels."),
 				before: timeParam("Read messages sent before this point.").optional(),
 				after: timeParam("Read messages sent after this point.").optional(),
 				around: timeParam(
@@ -91,32 +68,34 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 		},
 		tool(deps, ({ channel_id, limit, ...position }) => {
 			const row = requireMessageChannel(db, channel_id);
+
 			if (position.around && (position.before || position.after)) {
 				throw new ToolError(
 					"`around` cannot be combined with `before` or `after`. Use `around` for context, or `after` plus `before` for a range.",
 				);
 			}
-			const before = position.before
-				? parseTimePoint("before", position.before)
-				: undefined;
-			const after = position.after
-				? parseTimePoint("after", position.after)
-				: undefined;
-			const around = position.around
-				? parseTimePoint("around", position.around)
-				: undefined;
+
+			const before = position.before ? parseTimePoint("before", position.before) : undefined;
+
+			const after = position.after ? parseTimePoint("after", position.after) : undefined;
+
+			const around = position.around ? parseTimePoint("around", position.around) : undefined;
 
 			const inChannel = eq(messages.channelId, channel_id);
+
 			const select = (bound: SQL | undefined) =>
 				db.select().from(messages).where(and(inChannel, bound));
+
 			/** The `n` newest messages within the bound, oldest first. */
 			const newest = (bound: SQL | undefined, n: number) =>
 				select(bound).orderBy(desc(messages.id)).limit(n).all().reverse();
+
 			/** The `n` oldest messages within the bound. */
 			const oldest = (bound: SQL | undefined, n: number) =>
 				select(bound).orderBy(asc(messages.id)).limit(n).all();
 
 			const half = Math.floor(limit / 2);
+
 			const rows = around
 				? [
 						...newest(lt(messages.id, pointId(around)), half),
@@ -124,10 +103,7 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 					]
 				: after
 					? oldest(
-							and(
-								sentAfter(messages.id, after),
-								before && sentBefore(messages.id, before),
-							),
+							and(sentAfter(messages.id, after), before && sentBefore(messages.id, before)),
 							limit,
 						)
 					: newest(before && sentBefore(messages.id, before), limit);
@@ -137,8 +113,10 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 			const freshness = `Freshness: ${headStatus(channel)}.`;
 			const first = rows[0];
 			const last = rows.at(-1);
+
 			if (!first || !last) {
 				const stored = storedMessages(db, channel_id);
+
 				return lines(
 					`${channelRef(row)} · no stored messages in that range.`,
 					stored.oldest && stored.newest
@@ -157,12 +135,8 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 				`${channelRef(row)} · ${plural(rows.length, "message")} · ${sentRange(first.id, last.id)}`,
 				formatTranscript(rows, loadMessageDetails(db, rows)),
 				"",
-				hasOlder
-					? `Older: before=${first.id}`
-					: `Oldest stored message reached. ${history}`,
-				hasNewer
-					? `Newer: after=${last.id}`
-					: `Newest stored message reached. ${freshness}`,
+				hasOlder ? `Older: before=${first.id}` : `Oldest stored message reached. ${history}`,
+				hasNewer ? `Newer: after=${last.id}` : `Newest stored message reached. ${freshness}`,
 			);
 		}),
 	);
@@ -180,17 +154,10 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 						"What to search for, in the query grammar of this tool. Omit to browse by filters only.",
 					),
 				guild_id: idParam("Only messages in this guild.").optional(),
-				channel_id: idParam(
-					"Only messages in this channel, DM or thread.",
-				).optional(),
+				channel_id: idParam("Only messages in this channel, DM or thread.").optional(),
 				author_id: userParam("Only messages written by this user.").optional(),
-				mentions_user_id: userParam(
-					"Only messages that mention this user.",
-				).optional(),
-				dms_only: z
-					.boolean()
-					.optional()
-					.describe("True to search only DMs and group DMs."),
+				mentions_user_id: userParam("Only messages that mention this user.").optional(),
+				dms_only: z.boolean().optional().describe("True to search only DMs and group DMs."),
 				has: z
 					.enum(["attachment", "embed", "link"])
 					.optional()
@@ -214,9 +181,11 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 		},
 		tool(deps, ({ query, limit, offset, ...filter }) => {
 			if (filter.guild_id) requireGuild(db, filter.guild_id);
+
 			if (filter.channel_id) requireChannel(db, filter.channel_id);
 			const match = query?.trim() ? compileSearchQuery(query) : undefined;
 			const sort = filter.sort ?? (match ? "relevance" : "newest");
+
 			if (sort === "relevance" && !match) {
 				throw new ToolError(
 					"sort=relevance needs a `query`. Use sort=newest or sort=oldest to browse by filters.",
@@ -225,56 +194,37 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 
 			const where = and(
 				match ? sql`messages_fts MATCH ${match}` : undefined,
-				filter.channel_id
-					? eq(messages.channelId, filter.channel_id)
-					: undefined,
+				filter.channel_id ? eq(messages.channelId, filter.channel_id) : undefined,
 				filter.guild_id
 					? inArray(messages.channelId, channelsOfGuild(db, filter.guild_id))
 					: undefined,
-				filter.dms_only
-					? inArray(messages.channelId, dmChannels(db))
-					: undefined,
-				filter.author_id
-					? eq(messages.authorId, requireUser(db, filter.author_id).id)
-					: undefined,
+				filter.dms_only ? inArray(messages.channelId, dmChannels(db)) : undefined,
+				filter.author_id ? eq(messages.authorId, requireUser(db, filter.author_id).id) : undefined,
 				filter.mentions_user_id
 					? inArray(
 							messages.id,
 							db
 								.select({ id: messageMentions.messageId })
 								.from(messageMentions)
-								.where(
-									eq(
-										messageMentions.userId,
-										requireUser(db, filter.mentions_user_id).id,
-									),
-								),
+								.where(eq(messageMentions.userId, requireUser(db, filter.mentions_user_id).id)),
 						)
 					: undefined,
-				filter.has === "attachment"
-					? gt(messages.attachmentCount, 0)
-					: undefined,
+				filter.has === "attachment" ? gt(messages.attachmentCount, 0) : undefined,
 				filter.has === "embed" ? gt(messages.embedCount, 0) : undefined,
 				filter.has === "link"
-					? or(
-							like(messages.content, "%http://%"),
-							like(messages.content, "%https://%"),
-						)
+					? or(like(messages.content, "%http://%"), like(messages.content, "%https://%"))
 					: undefined,
-				filter.pinned === undefined
-					? undefined
-					: eq(messages.pinned, filter.pinned),
+				filter.pinned === undefined ? undefined : eq(messages.pinned, filter.pinned),
 				filter.before
 					? sentBefore(messages.id, parseTimePoint("before", filter.before))
 					: undefined,
-				filter.after
-					? sentAfter(messages.id, parseTimePoint("after", filter.after))
-					: undefined,
+				filter.after ? sentAfter(messages.id, parseTimePoint("after", filter.after)) : undefined,
 			);
 
 			// The full-text index is only joined when there is something to match.
 			const ftsJoin = sql`messages_fts.rowid = ${messages.id}`;
 			let counting = db.select({ n: count() }).from(messages).$dynamic();
+
 			let selecting = db
 				.select({
 					message: messages,
@@ -282,12 +232,14 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 				})
 				.from(messages)
 				.$dynamic();
+
 			if (match) {
 				counting = counting.innerJoin(FTS, ftsJoin);
 				selecting = selecting.innerJoin(FTS, ftsJoin);
 			}
 
 			const total = counting.where(where).get()?.n ?? 0;
+
 			const hits = selecting
 				.where(where)
 				.orderBy(
@@ -309,29 +261,24 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 				db,
 				hits.map((hit) => hit.message),
 			);
+
 			const hitLine = ({ message, snippet }: (typeof hits)[number]) => {
 				const body = oneLine(
-					snippet === null
-						? messageBody(message, details.render)
-						: details.render(snippet),
+					snippet === null ? messageBody(message, details.render) : details.render(snippet),
 					300,
 				);
+
 				const parts = fields(
-					message.attachmentCount > 0 &&
-						plural(message.attachmentCount, "file"),
+					message.attachmentCount > 0 && plural(message.attachmentCount, "file"),
 					message.embedCount > 0 && plural(message.embedCount, "embed"),
 				);
+
 				return `${messageHead(message, details, sentAt(message.id), body || "(no text)")}${parts && ` [${parts}]`}`;
 			};
 
 			return lines(
 				`Messages ${pageRange(offset, hits.length, total)}, by ${sort}. Times are UTC.`,
-				...underChannelHeaders(
-					db,
-					hits,
-					(hit) => hit.message.channelId,
-					hitLine,
-				),
+				...underChannelHeaders(db, hits, (hit) => hit.message.channelId, hitLine),
 				nextPage(offset, hits.length, total),
 			);
 		}),
@@ -355,10 +302,9 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 			const channel = requireChannel(db, message.channelId);
 			const details = loadMessageDetails(db, [message]);
 			const author = details.authors.get(message.authorId);
+
 			const target =
-				message.referenceId === null
-					? undefined
-					: details.referenced.get(message.referenceId);
+				message.referenceId === null ? undefined : details.referenced.get(message.referenceId);
 
 			return lines(
 				`Message ${message.id} in ${channelRef(channel)}`,
@@ -370,8 +316,7 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 					`${sentAt(message.id)} UTC`,
 					message.pinned && "pinned",
 					message.editedAt !== null && `edited ${fmtTime(message.editedAt)}`,
-					message.deletedAt !== null &&
-						`deleted on Discord, noticed ${fmtTime(message.deletedAt)}`,
+					message.deletedAt !== null && `deleted on Discord, noticed ${fmtTime(message.deletedAt)}`,
 				)}`,
 				`Link: ${jumpLink(channel.channel, message.id)}`,
 				message.referenceId !== null &&

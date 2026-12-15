@@ -8,6 +8,7 @@ import { attachments } from "../../db/schema";
 import { connect, createArchive } from "../test-fixture";
 
 const dataDir = mkdtempSync(join(tmpdir(), "discord-mcp-files-"));
+
 afterAll(() => rmSync(dataDir, { recursive: true }));
 
 // A 1x1 transparent PNG.
@@ -27,11 +28,9 @@ test("get_attachment downloads a file through the outbox and returns it by type"
 			{ filename: "notes.txt", contentType: "text/plain; charset=utf-8" },
 		],
 	});
-	const [image, notes] = archive.db
-		.select()
-		.from(attachments)
-		.orderBy(attachments.id)
-		.all();
+
+	const [image, notes] = archive.db.select().from(attachments).orderBy(attachments.id).all();
+
 	if (!image || !notes) throw new Error("the fixture has two attachments");
 	const { client, call } = await connect(archive.deps);
 
@@ -51,17 +50,17 @@ test("get_attachment downloads a file through the outbox and returns it by type"
 		name: "get_attachment",
 		arguments: { attachment_id: image.id },
 	});
+
 	let download = claimNext(archive.db, ["download_attachment"]);
+
 	while (!download) {
 		await Bun.sleep(10);
 		download = claimNext(archive.db, ["download_attachment"]);
 	}
+
 	if (download.kind !== "download_attachment") throw new Error("unreachable");
 	expect(download.payload).toEqual({ attachmentId: image.id });
-	await Bun.write(
-		join(dataDir, "attachments/pixel.png"),
-		Buffer.from(PNG, "base64"),
-	);
+	await Bun.write(join(dataDir, "attachments/pixel.png"), Buffer.from(PNG, "base64"));
 	archive.db
 		.update(attachments)
 		.set({ localPath: "attachments/pixel.png" })

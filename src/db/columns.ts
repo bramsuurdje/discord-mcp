@@ -35,6 +35,4 @@ export const bool = customType<{ data: boolean; driverData: bigint }>({
 
 /** Creation time (Unix ms) of a snowflake column, computed in SQL. */
 export const snowflakeMs = (column: AnyColumn) =>
-	sql<number>`((${column} >> 22) + ${sql.raw(String(DISCORD_EPOCH_MS))})`.mapWith(
-		Number,
-	);
+	sql<number>`((${column} >> 22) + ${sql.raw(String(DISCORD_EPOCH_MS))})`.mapWith(Number);

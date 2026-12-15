@@ -19,6 +19,7 @@ export const HOUR_MS = 60 * 60_000;
 /** A clock that only moves when something sleeps on it, or a test advances it. */
 export function fakeClock() {
 	let time = Date.UTC(2026, 0, 1);
+
 	return {
 		now: () => time,
 		async sleep(ms: number, signal?: AbortSignal) {
@@ -56,12 +57,14 @@ export function createHarness() {
 		running?.abort();
 		const controller = new AbortController();
 		running = controller;
+
 		const config = loadSyncConfig({
 			DISCORD_TOKEN: fake.token,
 			DISCORD_API_BASE: fake.apiBase,
 			DATA_DIR: dataDir,
 			...env,
 		});
+
 		const daemon = await startDaemon({
 			config,
 			db,
@@ -69,6 +72,7 @@ export function createHarness() {
 			log: silentLog,
 			signal: controller.signal,
 		});
+
 		return {
 			...daemon,
 			config,

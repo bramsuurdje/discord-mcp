@@ -2,11 +2,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { Db } from "../db";
 import { channelRecipients, channels, guilds, users } from "../db/schema";
-import {
-	CHANNEL_TYPE,
-	MESSAGE_CHANNEL_TYPES,
-	THREAD_TYPES,
-} from "../discord/schemas";
+import { CHANNEL_TYPE, MESSAGE_CHANNEL_TYPES, THREAD_TYPES } from "../discord/schemas";
 
 /**
  * The one place that turns channels and users into names. Tools never print a
@@ -17,14 +13,7 @@ import {
  *   @alice                    a DM (group DMs list every recipient unless named)
  */
 
-export const CHANNEL_KIND_NAMES = [
-	"dm",
-	"text",
-	"thread",
-	"forum",
-	"voice",
-	"category",
-] as const;
+export const CHANNEL_KIND_NAMES = ["dm", "text", "thread", "forum", "voice", "category"] as const;
 
 export type ChannelKind = (typeof CHANNEL_KIND_NAMES)[number];
 
@@ -42,8 +31,7 @@ export const channelKind = (type: number) =>
 	CHANNEL_KIND_NAMES.find((kind) => CHANNEL_KINDS[kind].includes(type));
 
 /** False for forums and categories, which only contain other channels. */
-export const isMessageChannel = (type: number) =>
-	MESSAGE_CHANNEL_TYPES.includes(type);
+export const isMessageChannel = (type: number) => MESSAGE_CHANNEL_TYPES.includes(type);
 
 const parent = alias(channels, "parent");
 
@@ -70,38 +58,40 @@ export const channelRows = (db: Db) =>
 		.leftJoin(guilds, eq(guilds.id, channels.guildId))
 		.leftJoin(parent, eq(parent.id, channels.parentId));
 
-export type ChannelRow = ReturnType<
-	ReturnType<typeof channelRows>["all"]
->[number];
+export type ChannelRow = ReturnType<ReturnType<typeof channelRows>["all"]>[number];
 
 export type Channel = ChannelRow["channel"];
 
 /** The channel's name on its own, as described at the top of this file. */
 export function channelName({ channel, parentName, recipients }: ChannelRow) {
 	const kind = channelKind(channel.type);
+
 	if (kind === "dm") return channel.name ?? recipients ?? "@unknown-user";
 	const name = channel.name ?? channel.id;
+
 	if (kind === "category") return name;
+
 	if (kind === "thread") return `#${parentName ?? "unknown"} › ${name}`;
+
 	return `#${name}`;
 }
 
 /** The channel's name with where it lives: `Babel HQ #general`, `DM @alice`. */
-export const channelPath = (row: ChannelRow) =>
-	`${row.guildName ?? "DM"} ${channelName(row)}`;
+export const channelPath = (row: ChannelRow) => `${row.guildName ?? "DM"} ${channelName(row)}`;
 
 /** The path with the id to pass to other tools: `Babel HQ #general (channel 123)`. */
-export const channelRef = (row: ChannelRow) =>
-	`${channelPath(row)} (channel ${row.channel.id})`;
+export const channelRef = (row: ChannelRow) => `${channelPath(row)} (channel ${row.channel.id})`;
 
 export function loadChannels(db: Db, ids: string[]) {
 	const rows = channelRows(db).where(inArray(channels.id, ids)).all();
+
 	return new Map(rows.map((row) => [row.channel.id, row]));
 }
 
 /** channelRef for an id that may not be in the archive. */
 export function channelRefOf(known: Map<string, ChannelRow>, id: string) {
 	const row = known.get(id);
+
 	return row ? channelRef(row) : `unknown channel (channel ${id})`;
 }
 
@@ -119,12 +109,15 @@ export function underChannelHeaders<Item>(
 	const known = loadChannels(db, [...new Set(items.map(channelIdOf))]);
 	const output: string[] = [];
 	let current: string | undefined;
+
 	for (const item of items) {
 		const channelId = channelIdOf(item);
+
 		if (channelId !== current) output.push(channelRefOf(known, channelId));
 		current = channelId;
 		output.push(`  ${lineOf(item)}`);
 	}
+
 	return output;
 }
 
@@ -139,11 +132,13 @@ export const userLabel = (user: Pick<User, "id" | "username" | "globalName">) =>
 
 export function loadUsers(db: Db, ids: string[]) {
 	const rows = db.select().from(users).where(inArray(users.id, ids)).all();
+
 	return new Map(rows.map((user) => [user.id, user]));
 }
 
 /** Display name of a user that may not be in the archive. */
 export function userName(known: Map<string, User>, id: string) {
 	const user = known.get(id);
+
 	return user ? displayName(user) : `user ${id}`;
 }

@@ -1,7 +1,4 @@
-import type {
-	CallToolResult,
-	ToolAnnotations,
-} from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import type { McpConfig } from "../config";
 import type { Db } from "../db";
 import type { Logger } from "../lib/logger";
@@ -48,22 +45,22 @@ const text = (value: string): Content => [{ type: "text", text: value }];
  * with its message, anything else is a bug that is logged and reported without
  * a stack trace.
  */
-export function tool<Args>(
-	deps: Deps,
-	run: (args: Args) => ToolOutput | Promise<ToolOutput>,
-) {
+export function tool<Args>(deps: Deps, run: (args: Args) => ToolOutput | Promise<ToolOutput>) {
 	return async (args: Args): Promise<CallToolResult> => {
 		try {
 			const output = await run(args);
+
 			return { content: typeof output === "string" ? text(output) : output };
 		} catch (error) {
 			if (error instanceof ToolError) {
 				return { isError: true, content: text(error.message) };
 			}
+
 			const message = error instanceof Error ? error.message : String(error);
 			deps.log.error("tool failed", {
 				error: error instanceof Error ? error.stack : message,
 			});
+
 			return {
 				isError: true,
 				content: text(

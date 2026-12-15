@@ -67,12 +67,11 @@ export const OUTBOX_ACTIONS = {
 } as const;
 
 export type OutboxKind = keyof typeof OUTBOX_ACTIONS;
-export type OutboxPayload<K extends OutboxKind> = z.output<
-	(typeof OUTBOX_ACTIONS)[K]["payload"]
->;
-export type OutboxResult<K extends OutboxKind> = z.output<
-	(typeof OUTBOX_ACTIONS)[K]["result"]
->;
+
+export type OutboxPayload<K extends OutboxKind> = z.output<(typeof OUTBOX_ACTIONS)[K]["payload"]>;
+
+export type OutboxResult<K extends OutboxKind> = z.output<(typeof OUTBOX_ACTIONS)[K]["result"]>;
+
 export type OutboxStatus = (typeof OUTBOX_STATUS)[number];
 
 export const OUTBOX_KINDS = Object.keys(OUTBOX_ACTIONS) as OutboxKind[];
@@ -80,8 +79,8 @@ export const OUTBOX_KINDS = Object.keys(OUTBOX_ACTIONS) as OutboxKind[];
 function itemSchema<K extends OutboxKind>(kind: K) {
 	// Read through an annotated Pick: plain `OUTBOX_ACTIONS[kind].payload` is
 	// typed as the union of every action's schema, which un-narrows OutboxItem.
-	const action: Pick<(typeof OUTBOX_ACTIONS)[K], "payload" | "result"> =
-		OUTBOX_ACTIONS[kind];
+	const action: Pick<(typeof OUTBOX_ACTIONS)[K], "payload" | "result"> = OUTBOX_ACTIONS[kind];
+
 	return z.object({
 		id: z.number(),
 		kind: z.literal(kind),
@@ -113,11 +112,7 @@ const TERMINAL: readonly OutboxStatus[] = ["done", "failed", "cancelled"];
 export const isTerminal = (status: OutboxStatus) => TERMINAL.includes(status);
 
 /** Queues an action for discord-sync and returns its outbox id. */
-export function enqueue<K extends OutboxKind>(
-	db: Db,
-	kind: K,
-	payload: OutboxPayload<K>,
-): number {
+export function enqueue<K extends OutboxKind>(db: Db, kind: K, payload: OutboxPayload<K>): number {
 	const row = db
 		.insert(outbox)
 		.values({
@@ -127,11 +122,13 @@ export function enqueue<K extends OutboxKind>(
 		})
 		.returning({ id: outbox.id })
 		.get();
+
 	return row.id;
 }
 
 export function getOutboxItem(db: Db, itemId: number): OutboxItem | undefined {
 	const row = db.select().from(outbox).where(eq(outbox.id, itemId)).get();
+
 	return row && outboxItemSchema.parse(row);
 }
 
@@ -172,9 +169,12 @@ export async function waitForOutbox(
 	timeoutMs: number,
 ): Promise<OutboxItem> {
 	const deadline = Date.now() + timeoutMs;
+
 	for (;;) {
 		const item = getOutboxItem(db, itemId);
+
 		if (!item) throw new Error(`Outbox item ${itemId} does not exist`);
+
 		if (isTerminal(item.status) || Date.now() >= deadline) return item;
 		await Bun.sleep(200);
 	}
@@ -188,33 +188,32 @@ export function cancelOutbox(db: Db, itemId: number): boolean {
 		.where(and(eq(outbox.id, itemId), eq(outbox.status, "pending")))
 		.returning({ id: outbox.id })
 		.all();
+
 	return cancelled.length > 0;
 }
 
 // --- daemon side ---
 
 /** Marks the oldest pending item of the given kinds as processing and returns it. */
-export function claimNext(
-	db: Db,
-	kinds: readonly OutboxKind[],
-): OutboxItem | undefined {
+export function claimNext(db: Db, kinds: readonly OutboxKind[]): OutboxItem | undefined {
 	return db.transaction((tx) => {
 		const next = tx
 			.select({ id: outbox.id })
 			.from(outbox)
-			.where(
-				and(eq(outbox.status, "pending"), inArray(outbox.kind, [...kinds])),
-			)
+			.where(and(eq(outbox.status, "pending"), inArray(outbox.kind, [...kinds])))
 			.orderBy(asc(outbox.id))
 			.limit(1)
 			.get();
+
 		if (!next) return undefined;
+
 		const row = tx
 			.update(outbox)
 			.set({ status: "processing", startedAt: Date.now() })
 			.where(eq(outbox.id, next.id))
 			.returning()
 			.get();
+
 		return outboxItemSchema.parse(row);
 	});
 }

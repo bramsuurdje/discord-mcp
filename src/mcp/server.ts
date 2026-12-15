@@ -38,10 +38,8 @@ Conventions
  * HTTP transport creates one per request and tests connect one in memory.
  */
 export function createServer(deps: Deps) {
-	const server = new McpServer(
-		{ name: "discord-mcp", version },
-		{ instructions: INSTRUCTIONS },
-	);
+	const server = new McpServer({ name: "discord-mcp", version }, { instructions: INSTRUCTIONS });
+
 	registerStatusTools(server, deps);
 	registerChannelTools(server, deps);
 	registerMessageTools(server, deps);
@@ -49,5 +47,6 @@ export function createServer(deps: Deps) {
 	registerUserTools(server, deps);
 	registerSqlTools(server, deps);
 	registerActionTools(server, deps);
+
 	return server;
 }

@@ -17,8 +17,7 @@ import { channelName, loadChannels, loadUsers, userName } from "./names";
  */
 
 // Capture groups, in order: user id, role id, channel id, emoji name, unix seconds.
-const MARKUP =
-	/<@!?(\d+)>|<@&(\d+)>|<#(\d+)>|<a?:(\w+):\d+>|<t:(-?\d+)(?::[a-zA-Z])?>/g;
+const MARKUP = /<@!?(\d+)>|<@&(\d+)>|<#(\d+)>|<a?:(\w+):\d+>|<t:(-?\d+)(?::[a-zA-Z])?>/g;
 
 /**
  * Looks up every name referenced by `texts` with one query per kind, and
@@ -28,16 +27,20 @@ export function loadMarkupRenderer(db: Db, texts: string[]) {
 	const userIds = new Set<string>();
 	const roleIds = new Set<string>();
 	const channelIds = new Set<string>();
+
 	for (const text of texts) {
 		for (const [, user, role, channel] of text.matchAll(MARKUP)) {
 			if (user) userIds.add(user);
+
 			if (role) roleIds.add(role);
+
 			if (channel) channelIds.add(channel);
 		}
 	}
 
 	const users = loadUsers(db, [...userIds]);
 	const channels = loadChannels(db, [...channelIds]);
+
 	const roleNames = new Map(
 		db
 			.select({ id: roles.id, name: roles.name })
@@ -59,16 +62,19 @@ export function loadMarkupRenderer(db: Db, texts: string[]) {
 				time?: string,
 			) => {
 				if (user) return `@${userName(users, user)}`;
+
 				if (role) return `@${roleNames.get(role) ?? `role ${role}`}`;
+
 				if (channel) {
 					const row = channels.get(channel);
+
 					return row ? channelName(row) : `#channel ${channel}`;
 				}
+
 				if (emoji) return `:${emoji}:`;
 				const date = new Date(Number(time) * 1000);
-				return Number.isNaN(date.getTime())
-					? markup
-					: date.toISOString().replace(".000Z", "Z");
+
+				return Number.isNaN(date.getTime()) ? markup : date.toISOString().replace(".000Z", "Z");
 			},
 		);
 }

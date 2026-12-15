@@ -18,10 +18,7 @@ export const idParam = (description: string) =>
 export const userParam = (description: string) =>
 	z
 		.string()
-		.regex(
-			/^(me|\d{15,22})$/,
-			'must be a user id (15-22 digits) or "me" for the archived account',
-		)
+		.regex(/^(me|\d{15,22})$/, 'must be a user id (15-22 digits) or "me" for the archived account')
 		.describe(`${description} Pass "me" for the archived account itself.`);
 
 /** A point in time, parsed by parseTimePoint in ./time.ts. */
@@ -46,9 +43,7 @@ export const offsetParam = z
 	.int()
 	.min(0)
 	.default(0)
-	.describe(
-		'Results to skip. Pass the value from the "Next page" line of the previous call.',
-	);
+	.describe('Results to skip. Pass the value from the "Next page" line of the previous call.');
 
 export const waitParam = (fallback: number) =>
 	z

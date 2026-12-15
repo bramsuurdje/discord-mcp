@@ -14,10 +14,12 @@ function seedSearchArchive() {
 	const bob = archive.user("bob");
 	const guild = archive.guild("Babel HQ");
 	const dev = archive.channel({ guildId: guild, name: "dev" });
+
 	const random = archive.channel({
 		guildId: archive.guild("Side Project"),
 		name: "random",
 	});
+
 	const dm = archive.channel({ type: 1, recipients: [alice] });
 
 	return {
@@ -48,9 +50,7 @@ function seedSearchArchive() {
 			content: "",
 			searchExtra: "deploy-report.pdf",
 			at: "2026-12-03T08:00:00Z",
-			files: [
-				{ filename: "deploy-report.pdf", contentType: "application/pdf" },
-			],
+			files: [{ filename: "deploy-report.pdf", contentType: "application/pdf" }],
 		}),
 		offtopic: archive.message({
 			channelId: random,
@@ -102,9 +102,10 @@ describe("search_messages", async () => {
 			ids.report,
 			ids.dmDeploy,
 		]);
-		expect(
-			await search({ query: "staging OR hotfix", sort: "oldest" }),
-		).toEqual([ids.deployed, ids.dmDeploy]);
+		expect(await search({ query: "staging OR hotfix", sort: "oldest" })).toEqual([
+			ids.deployed,
+			ids.dmDeploy,
+		]);
 		expect(await search({ query: "cafe" })).toEqual([ids.offtopic]);
 	});
 
@@ -115,25 +116,19 @@ describe("search_messages", async () => {
 			ids.deployed,
 			ids.report,
 		]);
-		expect(await search({ ...deploy, channel_id: ids.random })).toEqual([
-			ids.offtopic,
-		]);
-		expect(await search({ ...deploy, author_id: ids.bob })).toEqual([
-			ids.deployed,
-			ids.report,
-		]);
+		expect(await search({ ...deploy, channel_id: ids.random })).toEqual([ids.offtopic]);
+		expect(await search({ ...deploy, author_id: ids.bob })).toEqual([ids.deployed, ids.report]);
 		expect(await search({ ...deploy, dms_only: true })).toEqual([ids.dmDeploy]);
 		expect(await search({ mentions_user_id: "me" })).toEqual([ids.plan]);
 		expect(await search({ author_id: "me" })).toEqual([ids.lunch]);
 		expect(await search({ has: "attachment" })).toEqual([ids.report]);
 		expect(await search({ has: "link" })).toEqual([ids.deployed]);
 		expect(await search({ pinned: true })).toEqual([ids.deployed]);
-		expect(
-			await search({ ...deploy, after: "2026-12-02", before: "2026-12-04" }),
-		).toEqual([ids.deployed, ids.report]);
-		expect(await search({ ...deploy, after: ids.offtopic })).toEqual([
-			ids.dmDeploy,
+		expect(await search({ ...deploy, after: "2026-12-02", before: "2026-12-04" })).toEqual([
+			ids.deployed,
+			ids.report,
 		]);
+		expect(await search({ ...deploy, after: ids.offtopic })).toEqual([ids.dmDeploy]);
 	});
 
 	test("without a query it browses by filters, newest first", async () => {
@@ -168,13 +163,12 @@ describe("search_messages", async () => {
 			query: "deploy",
 			sort: "oldest",
 		});
+
 		expect(text).toContain(`Babel HQ #dev (channel ${ids.dev})`);
 		expect(text).toContain(
 			`[${ids.plan}] 2026-12-01 10:00 Alice: we should «deploy» on friday, @Owner agrees`,
 		);
-		expect(text).toContain(
-			`[${ids.report}] 2026-12-03 08:00 bob: «deploy»-report.pdf [1 file]`,
-		);
+		expect(text).toContain(`[${ids.report}] 2026-12-03 08:00 bob: «deploy»-report.pdf [1 file]`);
 		expect(text).toContain(`DM @Alice (channel ${ids.dm})`);
 	});
 
@@ -182,6 +176,7 @@ describe("search_messages", async () => {
 		const unknownChannel = await call("search_messages", {
 			channel_id: "999999999999999999",
 		});
+
 		expect(unknownChannel.isError).toBe(true);
 		expect(unknownChannel.text).toContain("Use list_channels to find it");
 
@@ -198,10 +193,12 @@ describe("search_messages", async () => {
 describe("read_messages", async () => {
 	const archive = createArchive();
 	const alice = archive.user("alice");
+
 	const channelId = archive.channel({
 		guildId: archive.guild("Babel HQ"),
 		name: "general",
 	});
+
 	// 25 messages, one per hour, crossing midnight.
 	const sent = Array.from({ length: 25 }, (_, hour) =>
 		archive.message({
@@ -211,6 +208,7 @@ describe("read_messages", async () => {
 			at: new Date(Date.UTC(2026, 11, 1, hour)).toISOString(),
 		}),
 	);
+
 	const { call } = await connect(archive.deps);
 
 	const read = (args: Record<string, unknown> = {}) =>
@@ -231,11 +229,13 @@ describe("read_messages", async () => {
 		const seen: string[] = [];
 		let before: string | undefined;
 		let last = "";
+
 		for (let page = 0; page < 3; page++) {
 			last = (await read(before ? { before } : {})).text;
 			seen.unshift(...messageIds(last));
 			before = cursor(last, "before");
 		}
+
 		expect(seen).toEqual(sent);
 		expect(before).toBeUndefined();
 		expect(last).toContain(
@@ -247,15 +247,15 @@ describe("read_messages", async () => {
 		const seen: string[] = [];
 		let after: string | undefined = "2026-12-01";
 		let last = "";
+
 		while (after) {
 			last = (await read({ after })).text;
 			seen.push(...messageIds(last));
 			after = cursor(last, "after");
 		}
+
 		expect(seen).toEqual(sent);
-		expect(last).toContain(
-			"Newest stored message reached. Freshness: last synced",
-		);
+		expect(last).toContain("Newest stored message reached. Freshness: last synced");
 		expect(last).toContain(`call sync channel_id=${channelId}`);
 	});
 
@@ -271,6 +271,7 @@ describe("read_messages", async () => {
 			after: "2026-12-01T05:00",
 			before: "2026-12-01T08:00",
 		});
+
 		expect(messageIds(text)).toEqual(sent.slice(5, 8));
 	});
 
@@ -301,9 +302,7 @@ describe("read_messages", async () => {
 	test("explains an empty range instead of returning nothing", async () => {
 		const { text } = await read({ before: "2020-01-01" });
 		expect(text).toContain("no stored messages in that range");
-		expect(text).toContain(
-			"Stored: 25 messages, 2026-12-01 00:00 → 2026-12-02 00:00 UTC.",
-		);
+		expect(text).toContain("Stored: 25 messages, 2026-12-01 00:00 → 2026-12-02 00:00 UTC.");
 	});
 
 	test("rejects around combined with another position", async () => {
@@ -320,6 +319,7 @@ describe("message rendering", () => {
 		const bot = archive.user("deploybot", { bot: true });
 		const guild = archive.guild("Babel HQ");
 		const channelId = archive.channel({ guildId: guild, name: "dev" });
+
 		const question = archive.message({
 			channelId,
 			authorId: alice,
@@ -328,6 +328,7 @@ describe("message rendering", () => {
 			editedAt: Date.parse("2026-12-01T10:05:00Z"),
 			pinned: true,
 		});
+
 		const answer = archive.message({
 			channelId,
 			authorId: bot,
@@ -354,6 +355,7 @@ describe("message rendering", () => {
 				],
 			},
 		});
+
 		archive.reaction(answer, "👍", 3, true);
 		archive.reaction(answer, "pepe:1322222222222222222", 1);
 		archive.message({
@@ -385,8 +387,6 @@ describe("message rendering", () => {
 		expect(full.text).toContain(
 			`Link: https://discord.com/channels/${guild}/${channelId}/${answer}`,
 		);
-		expect(full.text).toContain(
-			"[reactions] 👍 3 (me) · pepe:1322222222222222222 1",
-		);
+		expect(full.text).toContain("[reactions] 👍 3 (me) · pepe:1322222222222222222 1");
 	});
 });

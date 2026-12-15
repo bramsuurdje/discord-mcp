@@ -45,6 +45,7 @@ import {
  */
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
 type Writer = Db | Tx;
 
 type SyncFilters = Pick<
@@ -65,33 +66,34 @@ const isThread = inArray(channels.type, THREAD_TYPES);
  * their parent channel. Only rows whose value changes are written.
  */
 export function applySyncConfig(tx: Writer, config: SyncFilters) {
-	const excluded = (column: AnyColumn) =>
-		sql`(${inArray(column, config.excludeChannels)}) IS TRUE`;
+	const excluded = (column: AnyColumn) => sql`(${inArray(column, config.excludeChannels)}) IS TRUE`;
+
 	const parent = alias(channels, "parent");
+
 	const ownGuild = tx
 		.select({ enabled: guilds.syncEnabled })
 		.from(guilds)
 		.where(eq(guilds.id, channels.guildId));
+
 	const ownParent = tx
 		.select({ enabled: parent.syncEnabled })
 		.from(parent)
 		.where(eq(parent.id, channels.parentId));
 
 	const guildEnabled = sql`(${and(
-		config.includeGuilds.length > 0
-			? inArray(guilds.id, config.includeGuilds)
-			: undefined,
+		config.includeGuilds.length > 0 ? inArray(guilds.id, config.includeGuilds) : undefined,
 		notInArray(guilds.id, config.excludeGuilds),
 	)})`;
+
 	const channelEnabled = sql`(
 		CASE WHEN ${channels.guildId} IS NULL THEN ${config.syncDms ? 1 : 0}
 		ELSE coalesce((${ownGuild}), 0) END
 		AND NOT ${excluded(channels.id)} AND NOT ${excluded(channels.parentId)})`;
+
 	const threadEnabled = sql`(
 		coalesce((${ownParent}), 0) AND NOT ${excluded(channels.id)})`;
 
-	const changed = (column: AnyColumn, value: SQL) =>
-		sql`${column} IS NOT ${value}`;
+	const changed = (column: AnyColumn, value: SQL) => sql`${column} IS NOT ${value}`;
 
 	tx.update(guilds)
 		.set({ syncEnabled: guildEnabled })
@@ -108,12 +110,7 @@ export function applySyncConfig(tx: Writer, config: SyncFilters) {
 }
 
 /** Stores the account's current guilds and flags the ones it has left. */
-export function saveGuilds(
-	db: Db,
-	config: SyncFilters,
-	listed: DiscordGuild[],
-	now: number,
-) {
+export function saveGuilds(db: Db, config: SyncFilters, listed: DiscordGuild[], now: number) {
 	db.transaction((tx) => {
 		for (const guild of listed) {
 			const row = {
@@ -123,6 +120,7 @@ export function saveGuilds(
 				isOwner: guild.owner,
 				leftAt: null,
 			};
+
 			tx.insert(guilds)
 				.values({ ...row, syncEnabled: false })
 				.onConflictDoUpdate({ target: guilds.id, set: row })
@@ -148,11 +146,7 @@ export function saveGuilds(
 	});
 }
 
-function upsertChannels(
-	tx: Writer,
-	guildId: string | null,
-	listed: DiscordChannel[],
-) {
+function upsertChannels(tx: Writer, guildId: string | null, listed: DiscordChannel[]) {
 	for (const channel of listed) {
 		const row = {
 			id: channel.id,
@@ -169,6 +163,7 @@ function upsertChannels(
 			lastMessageId: channel.last_message_id ?? null,
 			deletedAt: null,
 		};
+
 		tx.insert(channels)
 			.values({ ...row, syncEnabled: false })
 			.onConflictDoUpdate({ target: channels.id, set: row })
@@ -177,12 +172,7 @@ function upsertChannels(
 }
 
 /** Stores the open DMs and group DMs with their recipients. */
-export function saveDmChannels(
-	db: Db,
-	config: SyncFilters,
-	listed: DiscordChannel[],
-	now: number,
-) {
+export function saveDmChannels(db: Db, config: SyncFilters, listed: DiscordChannel[], now: number) {
 	db.transaction((tx) => {
 		upsertChannels(tx, null, listed);
 		saveUsers(
@@ -190,10 +180,10 @@ export function saveDmChannels(
 			listed.flatMap((channel) => channel.recipients),
 			now,
 		);
+
 		for (const channel of listed) {
-			tx.delete(channelRecipients)
-				.where(eq(channelRecipients.channelId, channel.id))
-				.run();
+			tx.delete(channelRecipients).where(eq(channelRecipients.channelId, channel.id)).run();
+
 			for (const user of channel.recipients) {
 				tx.insert(channelRecipients)
 					.values({ channelId: channel.id, userId: user.id })
@@ -252,40 +242,24 @@ export function saveGuildChannels(
 			.run();
 		tx.update(channels)
 			.set({ deletedAt: null })
-			.where(
-				and(
-					inGuild,
-					isThread,
-					isNotNull(channels.deletedAt),
-					inArray(channels.parentId, ids),
-				),
-			)
+			.where(and(inGuild, isThread, isNotNull(channels.deletedAt), inArray(channels.parentId, ids)))
 			.run();
-		tx.update(guilds)
-			.set({ channelsSyncedAt: now })
-			.where(eq(guilds.id, guildId))
-			.run();
+		tx.update(guilds).set({ channelsSyncedAt: now }).where(eq(guilds.id, guildId)).run();
 		applySyncConfig(tx, config);
 	});
 }
 
-export function saveRoles(
-	db: Db,
-	guildId: string,
-	listed: DiscordRole[],
-	now: number,
-) {
+export function saveRoles(db: Db, guildId: string, listed: DiscordRole[], now: number) {
 	db.transaction((tx) => {
 		tx.delete(roles).where(eq(roles.guildId, guildId)).run();
+
 		for (const role of listed) {
 			tx.insert(roles)
 				.values({ ...role, guildId })
 				.run();
 		}
-		tx.update(guilds)
-			.set({ rolesSyncedAt: now })
-			.where(eq(guilds.id, guildId))
-			.run();
+
+		tx.update(guilds).set({ rolesSyncedAt: now }).where(eq(guilds.id, guildId)).run();
 	});
 }
 
@@ -304,6 +278,7 @@ export function saveThreads(
 
 export function saveUsers(tx: Writer, list: DiscordUser[], now: number) {
 	const unique = new Map(list.map((user) => [user.id, user]));
+
 	for (const user of unique.values()) {
 		const row = {
 			id: user.id,
@@ -313,10 +288,8 @@ export function saveUsers(tx: Writer, list: DiscordUser[], now: number) {
 			bot: user.bot,
 			updatedAt: now,
 		};
-		tx.insert(users)
-			.values(row)
-			.onConflictDoUpdate({ target: users.id, set: row })
-			.run();
+
+		tx.insert(users).values(row).onConflictDoUpdate({ target: users.id, set: row }).run();
 	}
 }
 
@@ -336,16 +309,11 @@ export function saveMessages(tx: Writer, list: DiscordMessage[], now: number) {
 
 	const ids = list.map((message) => message.id);
 	tx.delete(reactions).where(inArray(reactions.messageId, ids)).run();
-	tx.delete(messageMentions)
-		.where(inArray(messageMentions.messageId, ids))
-		.run();
+	tx.delete(messageMentions).where(inArray(messageMentions.messageId, ids)).run();
 
 	for (const message of list) {
 		const row = messageRow(message);
-		tx.insert(messages)
-			.values(row)
-			.onConflictDoUpdate({ target: messages.id, set: row })
-			.run();
+		tx.insert(messages).values(row).onConflictDoUpdate({ target: messages.id, set: row }).run();
 
 		for (const attachment of message.attachments) {
 			const attachmentRow = {
@@ -360,11 +328,13 @@ export function saveMessages(tx: Writer, list: DiscordMessage[], now: number) {
 				height: attachment.height ?? null,
 				description: attachment.description ?? null,
 			};
+
 			tx.insert(attachments)
 				.values(attachmentRow)
 				.onConflictDoUpdate({ target: attachments.id, set: attachmentRow })
 				.run();
 		}
+
 		for (const reaction of message.reactions) {
 			tx.insert(reactions)
 				.values({
@@ -376,6 +346,7 @@ export function saveMessages(tx: Writer, list: DiscordMessage[], now: number) {
 				.onConflictDoNothing()
 				.run();
 		}
+
 		for (const user of message.mentions) {
 			tx.insert(messageMentions)
 				.values({ messageId: message.id, userId: user.id })
@@ -397,9 +368,7 @@ function messageRow(message: DiscordMessage) {
 		type: message.type,
 		content: message.content,
 		searchExtra: searchExtra(message),
-		editedAt: message.edited_timestamp
-			? Date.parse(message.edited_timestamp)
-			: null,
+		editedAt: message.edited_timestamp ? Date.parse(message.edited_timestamp) : null,
 		referenceId: message.message_reference?.message_id ?? null,
 		pinned: message.pinned,
 		mentionEveryone: message.mention_everyone,
@@ -426,11 +395,13 @@ function searchExtra(message: DiscordMessage): string | null {
 		...message.sticker_items.map((sticker) => sticker.name),
 		...message.message_snapshots.map((snapshot) => snapshot.message.content),
 	].filter((part): part is string => Boolean(part));
+
 	return parts.length > 0 ? parts.join("\n") : null;
 }
 
 function messageExtra(message: DiscordMessage): MessageExtra | null {
 	const present = <T>(list: T[]) => (list.length > 0 ? list : undefined);
+
 	const extra: MessageExtra = {
 		embeds: present(message.embeds),
 		stickers: present(message.sticker_items),
@@ -438,6 +409,7 @@ function messageExtra(message: DiscordMessage): MessageExtra | null {
 		components: present(message.components),
 		snapshots: present(message.message_snapshots),
 	};
+
 	// Absent parts are undefined, which JSON drops: only present keys are stored.
 	return Object.values(extra).some((part) => part !== undefined) ? extra : null;
 }

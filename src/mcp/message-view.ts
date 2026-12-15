@@ -22,7 +22,9 @@ import { type Channel, loadUsers, type User, userName } from "./names";
  */
 
 export type Message = typeof messages.$inferSelect;
+
 export type Attachment = typeof attachments.$inferSelect;
+
 type Reaction = typeof reactions.$inferSelect;
 
 // --- rich parts stored as raw Discord JSON in `messages.extra` ---
@@ -46,23 +48,17 @@ type Embed = z.output<typeof embedSchema>;
 // instead of failing the whole transcript.
 const extraSchema = z.object({
 	embeds: z.array(embedSchema.catch({})).default([]),
-	stickers: z
-		.array(z.object({ name: z.string() }).catch({ name: "?" }))
-		.default([]),
+	stickers: z.array(z.object({ name: z.string() }).catch({ name: "?" })).default([]),
 	poll: z
 		.object({
 			question: z.object({ text: z.string() }),
-			answers: z.array(
-				z.object({ poll_media: z.object({ text: z.string() }) }),
-			),
+			answers: z.array(z.object({ poll_media: z.object({ text: z.string() }) })),
 		})
 		.optional()
 		.catch(undefined),
 	snapshots: z
 		.array(
-			z
-				.object({ message: z.object({ content: z.string() }) })
-				.catch({ message: { content: "" } }),
+			z.object({ message: z.object({ content: z.string() }) }).catch({ message: { content: "" } }),
 		)
 		.default([]),
 });
@@ -78,6 +74,7 @@ const parseExtra = (message: Message) => extraSchema.parse(message.extra ?? {});
  */
 export function loadMessageDetails(db: Db, rows: Message[]) {
 	const ids = rows.map((row) => row.id);
+
 	const referenced = new Map(
 		db
 			.select()
@@ -91,6 +88,7 @@ export function loadMessageDetails(db: Db, rows: Message[]) {
 			.all()
 			.map((message) => [message.id, message]),
 	);
+
 	const shown = [...rows, ...referenced.values()];
 
 	return {
@@ -149,7 +147,9 @@ function messageAuthor(message: Message, authors: Map<string, User>) {
 		message.pinned && "pinned",
 		message.deletedAt !== null && "deleted",
 	].filter(Boolean);
+
 	const name = userName(authors, message.authorId);
+
 	return marks.length > 0 ? `${name} (${marks.join(", ")})` : name;
 }
 
@@ -158,6 +158,7 @@ export function messageBody(message: Message, render: MarkupRenderer) {
 	const system = USER_MESSAGE_TYPES.includes(message.type)
 		? undefined
 		: `(${SYSTEM_MESSAGES[message.type] ?? `system message type ${message.type}`})`;
+
 	return [system, render(message.content)].filter(Boolean).join(" ");
 }
 
@@ -167,14 +168,10 @@ export const messageHead = (
 	details: MessageDetails,
 	when: string,
 	body: string,
-) =>
-	`[${message.id}] ${when} ${messageAuthor(message, details.authors)}:${body && ` ${body}`}`;
+) => `[${message.id}] ${when} ${messageAuthor(message, details.authors)}:${body && ` ${body}`}`;
 
 /** The link that opens a message in the Discord client. */
-export const jumpLink = (
-	channel: Pick<Channel, "id" | "guildId">,
-	messageId: string,
-) =>
+export const jumpLink = (channel: Pick<Channel, "id" | "guildId">, messageId: string) =>
 	`https://discord.com/channels/${channel.guildId ?? "@me"}/${channel.id}/${messageId}`;
 
 /** `report.pdf · application/pdf · 120 KB · 800x600 · downloaded` */
@@ -190,8 +187,7 @@ export const describeAttachment = (attachment: Attachment) =>
 	);
 
 /** A stored reaction emoji is a unicode emoji or `name:id` for a custom one. */
-const emojiName = (emoji: string) =>
-	emoji.includes(":") ? `:${emoji.split(":")[0]}:` : emoji;
+const emojiName = (emoji: string) => (emoji.includes(":") ? `:${emoji.split(":")[0]}:` : emoji);
 
 /** `full` keeps `name:id`, the form the react tool takes. */
 const describeReactions = (list: Reaction[], full: boolean) =>
@@ -218,26 +214,26 @@ function embedFull(embed: Embed, render: MarkupRenderer) {
 			embed.url,
 		),
 		embed.description && render(embed.description),
-		...(embed.fields ?? []).map(
-			(field) => `${field.name}: ${render(field.value)}`,
-		),
+		...(embed.fields ?? []).map((field) => `${field.name}: ${render(field.value)}`),
 		embed.image && `image: ${embed.image.url}`,
 		embed.footer && `footer: ${embed.footer.text}`,
 	].filter(Boolean);
 }
 
 /** Type 19 is a reply. Pins, forwards and thread starters also point at a message. */
-export const referenceVerb = (message: Message) =>
-	message.type === 19 ? "reply to" : "refers to";
+export const referenceVerb = (message: Message) => (message.type === 19 ? "reply to" : "refers to");
 
 function replyLine(message: Message, details: MessageDetails) {
 	if (message.referenceId === null) return undefined;
 	const verb = referenceVerb(message);
 	const target = details.referenced.get(message.referenceId);
+
 	if (!target) {
 		return `↳ ${verb} message ${message.referenceId} (not in the archive)`;
 	}
+
 	const quote = oneLine(details.render(target.content), 80);
+
 	return `↳ ${verb} ${userName(details.authors, target.authorId)}: ${quote ? `"${quote}"` : "(no text)"}`;
 }
 
@@ -245,22 +241,18 @@ function replyLine(message: Message, details: MessageDetails) {
  * The detail lines under a message head. `full` (get_message) prints embeds
  * and forwards untruncated and keeps the ids needed to react with a custom emoji.
  */
-export function messageDetailLines(
-	message: Message,
-	details: MessageDetails,
-	full: boolean,
-) {
+export function messageDetailLines(message: Message, details: MessageDetails, full: boolean) {
 	const { render } = details;
 	const extra = parseExtra(message);
 	const reacted = details.reactions.get(message.id) ?? [];
+
 	return [
 		...extra.snapshots.map(
 			({ message: forwarded }) =>
 				`[forwarded] ${full ? render(forwarded.content) : oneLine(render(forwarded.content), 300)}`,
 		),
 		...(details.attachments.get(message.id) ?? []).map(
-			(attachment) =>
-				`[file ${attachment.id}] ${describeAttachment(attachment)}`,
+			(attachment) => `[file ${attachment.id}] ${describeAttachment(attachment)}`,
 		),
 		...extra.embeds.map((embed) =>
 			`[embed] ${full ? indent(embedFull(embed, render).join("\n")) : embedSummary(embed, render)}`.trimEnd(),
@@ -277,6 +269,7 @@ const indent = (text: string) => text.replaceAll("\n", "\n  ");
 /** One message with its detail lines, as shown at the top of this file. */
 function messageEntry(message: Message, details: MessageDetails, when: string) {
 	const body = messageBody(message, details.render);
+
 	return indent(
 		lines(
 			messageHead(message, details, when, body),
@@ -290,12 +283,15 @@ function messageEntry(message: Message, details: MessageDetails, when: string) {
 export function formatTranscript(rows: Message[], details: MessageDetails) {
 	const output: string[] = [];
 	let currentDay = "";
+
 	for (const message of rows) {
 		const sentAt = snowflakeToMs(message.id);
 		const day = fmtDay(sentAt);
+
 		if (day !== currentDay) output.push(`── ${day} ──`);
 		currentDay = day;
 		output.push(messageEntry(message, details, fmtClock(sentAt)));
 	}
+
 	return output.join("\n");
 }

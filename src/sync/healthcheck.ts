@@ -12,12 +12,14 @@ const MAX_HEARTBEAT_AGE_MS = 60_000;
 
 function isHealthy() {
 	const client = openReadonlyClient(loadSyncConfig().dbPath);
+
 	try {
 		const state = client
 			.query<{ heartbeat_at: bigint; fatal_error: string | null }, []>(
 				"SELECT heartbeat_at, fatal_error FROM sync_state WHERE id = 1",
 			)
 			.get();
+
 		return (
 			state != null &&
 			state.fatal_error === null &&
@@ -29,9 +31,11 @@ function isHealthy() {
 }
 
 let healthy = false;
+
 try {
 	healthy = isHealthy();
 } catch (error) {
 	console.error(String(error));
 }
+
 process.exit(healthy ? 0 : 1);

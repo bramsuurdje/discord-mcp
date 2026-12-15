@@ -17,6 +17,7 @@ export function snowflakeToMs(id: string): number {
  */
 export function msToSnowflake(ms: number): string {
 	const sinceEpoch = BigInt(Math.trunc(ms) - DISCORD_EPOCH_MS);
+
 	return String(sinceEpoch <= 0n ? 0n : sinceEpoch << 22n);
 }
 

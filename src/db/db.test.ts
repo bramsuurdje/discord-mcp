@@ -2,13 +2,7 @@ import { expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { snowflakeMs } from "./columns";
 import { openDb } from "./index";
-import {
-	cancelOutbox,
-	claimNext,
-	completeOutbox,
-	enqueue,
-	getOutboxItem,
-} from "./outbox";
+import { cancelOutbox, claimNext, completeOutbox, enqueue, getOutboxItem } from "./outbox";
 import { messages } from "./schema";
 
 const message = {
@@ -25,9 +19,7 @@ const message = {
 };
 
 const search = (db: ReturnType<typeof openDb>, query: string) =>
-	db.all<{ rowid: bigint }>(
-		sql`SELECT rowid FROM messages_fts WHERE messages_fts MATCH ${query}`,
-	);
+	db.all<{ rowid: bigint }>(sql`SELECT rowid FROM messages_fts WHERE messages_fts MATCH ${query}`);
 
 test("snowflakes survive a round trip and expose their send time", () => {
 	const db = openDb(":memory:", { migrate: true });
@@ -65,6 +57,7 @@ test("the full-text index follows inserts, edits and deletes", () => {
 test("outbox items are claimed in order, once, and carry typed results", () => {
 	const db = openDb(":memory:", { migrate: true });
 	const syncId = enqueue(db, "sync", { scope: { type: "all" } });
+
 	const sendId = enqueue(db, "send_message", {
 		channelId: message.channelId,
 		content: "hi",
@@ -76,8 +69,7 @@ test("outbox items are claimed in order, once, and carry typed results", () => {
 	expect(cancelOutbox(db, sendId)).toBe(false);
 	expect(cancelOutbox(db, syncId)).toBe(true);
 
-	if (claimed?.kind !== "send_message")
-		throw new Error("expected a send_message item");
+	if (claimed?.kind !== "send_message") throw new Error("expected a send_message item");
 	completeOutbox(db, claimed, { messageId: message.id });
 	expect(getOutboxItem(db, sendId)).toMatchObject({
 		status: "done",
@@ -87,7 +79,5 @@ test("outbox items are claimed in order, once, and carry typed results", () => {
 
 test("enqueue rejects payloads that do not match the action", () => {
 	const db = openDb(":memory:", { migrate: true });
-	expect(() =>
-		enqueue(db, "send_message", { channelId: "nope", content: "hi" }),
-	).toThrow();
+	expect(() => enqueue(db, "send_message", { channelId: "nope", content: "hi" })).toThrow();
 });

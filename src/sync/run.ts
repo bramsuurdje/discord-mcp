@@ -1,15 +1,4 @@
-import {
-	and,
-	desc,
-	eq,
-	gt,
-	inArray,
-	isNull,
-	lt,
-	or,
-	type SQL,
-	sql,
-} from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db";
 import type { OutboxPayload, OutboxResult } from "../db/outbox";
 import { channels, guilds } from "../db/schema";
@@ -31,13 +20,7 @@ import {
 	readable,
 	readChannel,
 } from "./history";
-import {
-	saveDmChannels,
-	saveGuildChannels,
-	saveGuilds,
-	saveRoles,
-	saveThreads,
-} from "./store";
+import { saveDmChannels, saveGuildChannels, saveGuilds, saveRoles, saveThreads } from "./store";
 
 /**
  * A sync run: catching the archive up with Discord for a scope.
@@ -50,56 +33,56 @@ import {
  */
 
 export type SyncScope = OutboxPayload<"sync">["scope"];
+
 type SyncTotals = Omit<OutboxResult<"sync">, "requests">;
+
 type Steps<Result = void> = AsyncGenerator<void, Result>;
 
 type Guild = typeof guilds.$inferSelect;
+
 type Tally = { newMessages: number; channels: Set<string> };
 
 const ROLES_MAX_AGE_MS = 24 * 60 * 60_000;
+
 /** Discord's search endpoints do not page further than this. */
 const MAX_THREAD_SEARCH_OFFSET = 9975;
 
 /** Throws when the scope names a guild or channel that is unknown or excluded. */
-export async function* syncRun(
-	ctx: SyncContext,
-	scope: SyncScope,
-): Steps<SyncTotals> {
+export async function* syncRun(ctx: SyncContext, scope: SyncScope): Steps<SyncTotals> {
 	const tally: Tally = { newMessages: 0, channels: new Set() };
 
 	switch (scope.type) {
 		case "all": {
 			yield* refreshAccount(ctx);
+
 			const enabled = ctx.db
 				.select()
 				.from(guilds)
 				.where(and(eq(guilds.syncEnabled, true), isNull(guilds.leftAt)))
 				.all();
+
 			for (const guild of enabled) yield* refreshGuild(ctx, guild);
 			yield* syncChannels(ctx, tally, undefined);
 			break;
 		}
+
 		case "guild": {
-			const guild = ctx.db
-				.select()
-				.from(guilds)
-				.where(eq(guilds.id, scope.guildId))
-				.get();
+			const guild = ctx.db.select().from(guilds).where(eq(guilds.id, scope.guildId)).get();
+
 			if (!guild) {
-				throw new Error(
-					`Guild ${scope.guildId} is not in the archive. Run a full sync first.`,
-				);
+				throw new Error(`Guild ${scope.guildId} is not in the archive. Run a full sync first.`);
 			}
+
 			if (!guild.syncEnabled) {
-				throw new Error(
-					`Guild ${scope.guildId} is excluded from sync by the configuration.`,
-				);
+				throw new Error(`Guild ${scope.guildId} is excluded from sync by the configuration.`);
 			}
+
 			const inGuild = eq(channels.guildId, guild.id);
 			yield* refreshGuild(ctx, guild);
 			yield* syncChannels(ctx, tally, inGuild);
 			break;
 		}
+
 		case "channel":
 			yield* syncChannel(ctx, tally, scope.channelId);
 			break;
@@ -117,11 +100,7 @@ export async function* syncRun(
  * account cannot access, and those are then skipped by the thread scan instead
  * of costing a second refused request each.
  */
-async function* syncChannels(
-	ctx: SyncContext,
-	tally: Tally,
-	scope: SQL | undefined,
-): Steps {
+async function* syncChannels(ctx: SyncContext, tally: Tally, scope: SQL | undefined): Steps {
 	yield* headSync(ctx, tally, scope);
 	yield* scanStaleThreads(ctx, scope);
 	// Picks up the threads the scan just found or saw new activity in.
@@ -131,12 +110,14 @@ async function* syncChannels(
 /** Refreshes which guilds and DMs exist. */
 async function* refreshAccount(ctx: SyncContext): Steps {
 	const listed: DiscordGuild[] = [];
-	for (let more = true; more; ) {
+
+	for (let more = true; more;) {
 		const page = await ctx.discord.listGuilds(listed.at(-1)?.id);
 		yield;
 		listed.push(...page);
 		more = page.length === GUILD_PAGE_SIZE;
 	}
+
 	saveGuilds(ctx.db, ctx.config, listed, ctx.clock.now());
 
 	const dms = await ctx.discord.listDmChannels();
@@ -150,10 +131,7 @@ async function* refreshGuild(ctx: SyncContext, guild: Guild): Steps {
 	yield;
 	saveGuildChannels(ctx.db, ctx.config, guild.id, listed, ctx.clock.now());
 
-	if (
-		guild.rolesSyncedAt === null ||
-		ctx.clock.now() - guild.rolesSyncedAt > ROLES_MAX_AGE_MS
-	) {
+	if (guild.rolesSyncedAt === null || ctx.clock.now() - guild.rolesSyncedAt > ROLES_MAX_AGE_MS) {
 		const roles = await ctx.discord.listGuildRoles(guild.id);
 		yield;
 		saveRoles(ctx.db, guild.id, roles, ctx.clock.now());
@@ -161,12 +139,10 @@ async function* refreshGuild(ctx: SyncContext, guild: Guild): Steps {
 }
 
 /** Scans every channel in scope whose last thread scan is older than the configured interval. */
-async function* scanStaleThreads(
-	ctx: SyncContext,
-	scope: SQL | undefined,
-): Steps {
+async function* scanStaleThreads(ctx: SyncContext, scope: SQL | undefined): Steps {
 	if (!ctx.config.syncThreads) return;
 	const staleBefore = ctx.clock.now() - ctx.config.threadIntervalMs;
+
 	const parents = ctx.db
 		.select()
 		.from(channels)
@@ -174,14 +150,12 @@ async function* scanStaleThreads(
 			and(
 				readable,
 				inArray(channels.type, THREAD_PARENT_TYPES),
-				or(
-					isNull(channels.threadsScannedAt),
-					lt(channels.threadsScannedAt, staleBefore),
-				),
+				or(isNull(channels.threadsScannedAt), lt(channels.threadsScannedAt, staleBefore)),
 				scope,
 			),
 		)
 		.all();
+
 	for (const parent of parents) yield* scanThreads(ctx, parent);
 }
 
@@ -197,12 +171,15 @@ function listThreads(
 	page: { archived: boolean; offset: number },
 ) {
 	const search = () => ctx.discord.searchThreads(parent.id, page);
+
 	if (!MESSAGE_CHANNEL_TYPES.includes(parent.type)) {
 		return readChannel(ctx, parent.id, search);
 	}
+
 	return search().catch((error: unknown) => {
 		if (!inaccessible(error)) throw error;
 		ctx.log.info("threads cannot be listed", { channelId: parent.id });
+
 		return undefined;
 	});
 }
@@ -217,6 +194,7 @@ async function* scanThreads(ctx: SyncContext, parent: Channel): Steps {
 	// Results are ordered by last activity. Once a full scan has completed, a
 	// thread we already hold unchanged means everything after it is known too.
 	const incremental = parent.threadsScannedAt !== null;
+
 	const markScanned = () =>
 		ctx.db
 			.update(channels)
@@ -225,11 +203,13 @@ async function* scanThreads(ctx: SyncContext, parent: Channel): Steps {
 			.run();
 
 	for (const archived of [false, true]) {
-		for (let offset = 0, more = true; more; ) {
+		for (let offset = 0, more = true; more;) {
 			const page = await listThreads(ctx, parent, { archived, offset });
 			yield;
+
 			if (!page) {
 				markScanned();
+
 				return;
 			}
 
@@ -237,6 +217,7 @@ async function* scanThreads(ctx: SyncContext, parent: Channel): Steps {
 			saveThreads(ctx.db, ctx.config, parent.guildId, page.threads);
 			offset += page.threads.length;
 			more = page.has_more && page.threads.length > 0 && !caughtUp;
+
 			if (more && offset > MAX_THREAD_SEARCH_OFFSET) {
 				ctx.log.warn("too many threads to list them all", {
 					channelId: parent.id,
@@ -265,10 +246,9 @@ function hasUnchangedThread(db: Db, threads: DiscordChannel[]) {
 			.all()
 			.map((row) => [row.id, row.lastMessageId]),
 	);
+
 	return threads.some(
-		(thread) =>
-			stored.has(thread.id) &&
-			stored.get(thread.id) === (thread.last_message_id ?? null),
+		(thread) => stored.has(thread.id) && stored.get(thread.id) === (thread.last_message_id ?? null),
 	);
 }
 
@@ -277,11 +257,7 @@ function hasUnchangedThread(db: Db, threads: DiscordChannel[]) {
  * that Discord reports a newer message for. Most recently active first, DMs
  * before guild channels.
  */
-async function* headSync(
-	ctx: SyncContext,
-	tally: Tally,
-	scope: SQL | undefined,
-): Steps {
+async function* headSync(ctx: SyncContext, tally: Tally, scope: SQL | undefined): Steps {
 	const behind = ctx.db
 		.select({ id: channels.id })
 		.from(channels)
@@ -291,36 +267,29 @@ async function* headSync(
 				holdsMessages,
 				or(
 					isNull(channels.headSyncedAt),
-					gt(
-						channels.lastMessageId,
-						sql`coalesce(${channels.newestSyncedId}, 0)`,
-					),
+					gt(channels.lastMessageId, sql`coalesce(${channels.newestSyncedId}, 0)`),
 				),
 				scope,
 			),
 		)
 		.orderBy(dmsFirst, desc(channels.lastMessageId))
 		.all();
+
 	for (const channel of behind) yield* catchUp(ctx, tally, channel.id);
 }
 
 /** Fetches a channel's history forward, page by page, until nothing newer is left. */
-async function* catchUp(
-	ctx: SyncContext,
-	tally: Tally,
-	channelId: string,
-): Steps {
-	for (let more = true; more; ) {
-		const page = await fetchHistoryPage(
-			ctx,
-			findChannel(ctx.db, channelId),
-			"head",
-		);
+async function* catchUp(ctx: SyncContext, tally: Tally, channelId: string): Steps {
+	for (let more = true; more;) {
+		const page = await fetchHistoryPage(ctx, findChannel(ctx.db, channelId), "head");
+
 		yield;
+
 		if (page && page.stored > 0) {
 			tally.newMessages += page.stored;
 			tally.channels.add(channelId);
 		}
+
 		more = page?.more ?? false;
 	}
 }
@@ -330,32 +299,26 @@ async function* catchUp(
  * its newest messages (which also re-checks a channel marked inaccessible),
  * and for a channel with threads re-scans them and fetches theirs.
  */
-async function* syncChannel(
-	ctx: SyncContext,
-	tally: Tally,
-	channelId: string,
-): Steps {
+async function* syncChannel(ctx: SyncContext, tally: Tally, channelId: string): Steps {
 	const channel = findChannel(ctx.db, channelId);
+
 	if (!channel.syncEnabled) {
-		throw new Error(
-			`Channel ${channelId} is excluded from sync by the configuration.`,
-		);
+		throw new Error(`Channel ${channelId} is excluded from sync by the configuration.`);
 	}
+
 	const hasMessages = MESSAGE_CHANNEL_TYPES.includes(channel.type);
-	const hasThreads =
-		ctx.config.syncThreads && THREAD_PARENT_TYPES.includes(channel.type);
+
+	const hasThreads = ctx.config.syncThreads && THREAD_PARENT_TYPES.includes(channel.type);
+
 	if (!hasMessages && !hasThreads) {
-		throw new Error(
-			`Channel ${channelId} holds no messages or threads to sync.`,
-		);
+		throw new Error(`Channel ${channelId} holds no messages or threads to sync.`);
 	}
 
 	const assertReadable = () => {
 		const { access } = findChannel(ctx.db, channelId);
+
 		if (access !== "ok") {
-			throw new Error(
-				`Channel ${channelId} cannot be read: Discord reports it as ${access}.`,
-			);
+			throw new Error(`Channel ${channelId} cannot be read: Discord reports it as ${access}.`);
 		}
 	};
 
@@ -363,30 +326,24 @@ async function* syncChannel(
 		yield* catchUp(ctx, tally, channelId);
 		assertReadable();
 	}
+
 	if (hasThreads) {
 		yield* scanThreads(ctx, findChannel(ctx.db, channelId));
 		assertReadable();
 		yield* headSync(
 			ctx,
 			tally,
-			and(
-				eq(channels.parentId, channelId),
-				inArray(channels.type, THREAD_TYPES),
-			),
+			and(eq(channels.parentId, channelId), inArray(channels.type, THREAD_TYPES)),
 		);
 	}
 }
 
 function findChannel(db: Db, channelId: string) {
-	const channel = db
-		.select()
-		.from(channels)
-		.where(eq(channels.id, channelId))
-		.get();
+	const channel = db.select().from(channels).where(eq(channels.id, channelId)).get();
+
 	if (!channel) {
-		throw new Error(
-			`Channel ${channelId} is not in the archive. Sync its guild first.`,
-		);
+		throw new Error(`Channel ${channelId} is not in the archive. Sync its guild first.`);
 	}
+
 	return channel;
 }

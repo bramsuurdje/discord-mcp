@@ -19,17 +19,21 @@ async function start(config: McpConfig, deps: Deps) {
 	if (config.transport === "stdio") {
 		await createServer(deps).connect(new StdioServerTransport());
 		deps.log.info("listening on stdio");
+
 		return;
 	}
+
 	if (!config.authToken) {
 		throw new Error("MCP_AUTH_TOKEN is required when MCP_TRANSPORT=http");
 	}
+
 	const server = Bun.serve({
 		hostname: config.host,
 		port: config.port,
 		idleTimeout: HTTP_IDLE_TIMEOUT_SECONDS,
 		fetch: createHttpHandler(deps, config.authToken),
 	});
+
 	deps.log.info("listening on http", { url: `${server.url}mcp` });
 }
 

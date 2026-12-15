@@ -6,9 +6,11 @@
 	"scripts": {
 		"sync": "bun run src/sync/main.ts",
 		"mcp": "bun run src/mcp/main.ts",
+		"check": "bun run typecheck && bun run lint && bun run format:check && bun test",
 		"typecheck": "tsc --noEmit",
-		"lint": "biome check .",
-		"format": "biome check --write .",
+		"lint": "oxlint",
+		"format": "oxfmt",
+		"format:check": "oxfmt --check",
 		"test": "bun test",
 		"db:generate": "drizzle-kit generate"
 	},
@@ -18,9 +20,11 @@
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.11",
+		"@oxlint/plugins": "1.98.0",
 		"@types/bun": "^1.4.5",
 		"drizzle-kit": "^0.31.11",
+		"oxfmt": "0.83.0",
+		"oxlint": "1.98.0",
 		"typescript": "^7.0.2"
 	}
 }

@@ -31,10 +31,15 @@ import { msToSnowflake } from "../src/lib/snowflake";
  */
 
 type WireUser = z.input<typeof userSchema>;
+
 type WireGuild = z.input<typeof guildSchema>;
+
 type WireRole = z.input<typeof roleSchema>;
+
 type WireChannel = z.input<typeof channelSchema> & { guild_id?: string };
+
 type WireMessage = z.input<typeof messageSchema> & { nonce?: string };
+
 type WireAttachment = NonNullable<WireMessage["attachments"]>[number];
 
 export type RecordedRequest = {
@@ -70,18 +75,18 @@ const sendBody = z.object({
 	enforce_nonce: z.boolean().optional(),
 	message_reference: z.object({ message_id: z.string() }).optional(),
 });
+
 const editBody = z.object({ content: z.string() });
 
 const error = (status: number, message: string, code: number) =>
 	Response.json({ message, code }, { status });
+
 const unknownChannel = () => error(404, "Unknown Channel", 10003);
 const unknownMessage = () => error(404, "Unknown Message", 10008);
 const missingAccess = () => error(403, "Missing Access", 50001);
 const noContent = () => new Response(null, { status: 204 });
 
-export function startFakeDiscord(
-	options: { now?: () => number; latencyMs?: number } = {},
-) {
+export function startFakeDiscord(options: { now?: () => number; latencyMs?: number } = {}) {
 	const now = options.now ?? Date.now;
 	let tokenValid = true;
 	let sequence = 0;
@@ -91,6 +96,7 @@ export function startFakeDiscord(
 	/** Snowflakes one second apart, in creation order. */
 	const nextId = () => {
 		sequence += 1;
+
 		return msToSnowflake(Date.UTC(2025, 0, 1) + sequence * 1000);
 	};
 
@@ -99,6 +105,7 @@ export function startFakeDiscord(
 		username: "archivist",
 		global_name: "The Archivist",
 	};
+
 	const guilds = new Map<string, WireGuild>();
 	const roles = new Map<string, WireRole[]>();
 	const channels = new Map<string, WireChannel & { readable: boolean }>();
@@ -122,6 +129,7 @@ export function startFakeDiscord(
 		const created = { id, name: guild.name ?? `guild-${id}`, owner: false };
 		guilds.set(id, created);
 		roles.set(id, [{ id, name: "@everyone", color: 0, position: 0 }]);
+
 		return created;
 	}
 
@@ -129,12 +137,14 @@ export function startFakeDiscord(
 		const list = roles.get(guildId) ?? [];
 		const role = { id: nextId(), name, color: 0, position: list.length };
 		roles.set(guildId, [...list, role]);
+
 		return role;
 	}
 
 	function register(channel: WireChannel, readable = true) {
 		channels.set(channel.id, { ...channel, readable });
 		messages.set(channel.id, []);
+
 		return channel;
 	}
 
@@ -149,6 +159,7 @@ export function startFakeDiscord(
 		} = {},
 	): WireChannel {
 		const id = nextId();
+
 		return register(
 			{
 				id,
@@ -178,6 +189,7 @@ export function startFakeDiscord(
 		thread: { name?: string; archived?: boolean } = {},
 	): WireChannel {
 		const id = nextId();
+
 		return register({
 			id,
 			guild_id: channels.get(parentId)?.guild_id,
@@ -190,14 +202,13 @@ export function startFakeDiscord(
 		});
 	}
 
-	function addMessage(
-		channelId: string,
-		message: Partial<WireMessage> = {},
-	): WireMessage {
+	function addMessage(channelId: string, message: Partial<WireMessage> = {}): WireMessage {
 		const channel = channels.get(channelId);
 		const list = messages.get(channelId);
+
 		if (!channel || !list) throw new Error(`No fake channel ${channelId}`);
 		const id = nextId();
+
 		const created: WireMessage = {
 			id,
 			channel_id: channelId,
@@ -213,8 +224,10 @@ export function startFakeDiscord(
 			embeds: [],
 			...message,
 		};
+
 		list.push(created);
 		channel.last_message_id = id;
+
 		return created;
 	}
 
@@ -222,12 +235,10 @@ export function startFakeDiscord(
 		Array.from({ length: count }, () => addMessage(channelId));
 
 	/** An attachment to pass to `addMessage`. Its URL is signed whenever the message is served. */
-	function addAttachment(file: {
-		filename: string;
-		data: string;
-	}): WireAttachment {
+	function addAttachment(file: { filename: string; data: string }): WireAttachment {
 		const id = nextId();
 		files.set(id, file.data);
+
 		return {
 			id,
 			filename: file.filename,
@@ -242,6 +253,7 @@ export function startFakeDiscord(
 	/** Like Discord, hands out attachment URLs that stop working after a day. */
 	function served(message: WireMessage): WireMessage {
 		const expires = Math.floor((now() + SIGNED_URL_TTL_MS) / 1000);
+
 		return {
 			...message,
 			attachments: message.attachments?.map((attachment) => ({
@@ -255,34 +267,33 @@ export function startFakeDiscord(
 	function page(list: WireMessage[], query: Record<string, string>) {
 		const limit = Number(query.limit ?? 50);
 		const { before, after, around } = query;
-		const olderThan = (id: string) =>
-			list.filter((message) => BigInt(message.id) < BigInt(id));
-		const from = (id: string) =>
-			list.filter((message) => BigInt(message.id) >= BigInt(id));
+
+		const olderThan = (id: string) => list.filter((message) => BigInt(message.id) < BigInt(id));
+
+		const from = (id: string) => list.filter((message) => BigInt(message.id) >= BigInt(id));
 
 		let selected = list.slice(-limit);
+
 		if (before) selected = olderThan(before).slice(-limit);
+
 		if (after)
 			selected = from(after)
 				.filter((m) => m.id !== after)
 				.slice(0, limit);
+
 		if (around) {
-			const start = Math.max(
-				0,
-				olderThan(around).length - Math.floor(limit / 2),
-			);
+			const start = Math.max(0, olderThan(around).length - Math.floor(limit / 2));
+
 			selected = list.slice(start, start + limit);
 		}
+
 		return selected.toReversed().map(served);
 	}
 
 	type Route = [
 		method: string,
 		pattern: RegExp,
-		respond: (
-			params: string[],
-			request: RecordedRequest,
-		) => Response | Promise<Response>,
+		respond: (params: string[], request: RecordedRequest) => Response | Promise<Response>,
 	];
 
 	/** Looks up a channel for a read or write, answering like Discord when that is not allowed. */
@@ -292,8 +303,11 @@ export function startFakeDiscord(
 	) {
 		const channel = channels.get(channelId ?? "");
 		const list = messages.get(channelId ?? "");
+
 		if (!channel || !list) return unknownChannel();
+
 		if (!channel.readable) return missingAccess();
+
 		return respond(channel, list);
 	}
 
@@ -312,10 +326,7 @@ export function startFakeDiscord(
 		[
 			"GET",
 			/^\/users\/@me\/channels$/,
-			() =>
-				Response.json(
-					[...channels.values()].filter((channel) => !channel.guild_id),
-				),
+			() => Response.json([...channels.values()].filter((channel) => !channel.guild_id)),
 		],
 		[
 			"GET",
@@ -324,9 +335,7 @@ export function startFakeDiscord(
 				guilds.has(guildId ?? "")
 					? Response.json(
 							[...channels.values()].filter(
-								(channel) =>
-									channel.guild_id === guildId &&
-									!THREAD_TYPES.includes(channel.type),
+								(channel) => channel.guild_id === guildId && !THREAD_TYPES.includes(channel.type),
 							),
 						)
 					: error(404, "Unknown Guild", 10004),
@@ -349,6 +358,7 @@ export function startFakeDiscord(
 				withChannel(channelId, (parent) => {
 					const offset = Number(query.offset ?? 0);
 					const limit = Number(query.limit ?? 25);
+
 					const matching = [...channels.values()]
 						.filter(
 							(channel) =>
@@ -356,10 +366,9 @@ export function startFakeDiscord(
 								String(channel.thread_metadata?.archived) === query.archived,
 						)
 						.sort((a, b) =>
-							Number(
-								BigInt(b.last_message_id ?? 0) - BigInt(a.last_message_id ?? 0),
-							),
+							Number(BigInt(b.last_message_id ?? 0) - BigInt(a.last_message_id ?? 0)),
 						);
+
 					return Response.json({
 						threads: matching.slice(offset, offset + limit),
 						has_more: matching.length > offset + limit,
@@ -372,9 +381,11 @@ export function startFakeDiscord(
 			([channelId], { body }) =>
 				withChannel(channelId, (channel, list) => {
 					const input = sendBody.parse(body);
+
 					const duplicate = input.enforce_nonce
 						? list.find((message) => message.nonce === input.nonce)
 						: undefined;
+
 					return Response.json(
 						served(
 							duplicate ??
@@ -393,9 +404,11 @@ export function startFakeDiscord(
 			([channelId, messageId], { body }) =>
 				withChannel(channelId, (_, list) => {
 					const message = list.find((m) => m.id === messageId);
+
 					if (!message) return unknownMessage();
 					message.content = editBody.parse(body).content;
 					message.edited_timestamp = new Date(now()).toISOString();
+
 					return Response.json(served(message));
 				}),
 		],
@@ -405,8 +418,10 @@ export function startFakeDiscord(
 			([channelId, messageId]) =>
 				withChannel(channelId, (_, list) => {
 					const index = list.findIndex((m) => m.id === messageId);
+
 					if (index < 0) return unknownMessage();
 					list.splice(index, 1);
+
 					return noContent();
 				}),
 		],
@@ -416,12 +431,14 @@ export function startFakeDiscord(
 			([channelId, messageId, emoji]) =>
 				withChannel(channelId, (_, list) => {
 					const message = list.find((m) => m.id === messageId);
+
 					if (!message) return unknownMessage();
 					const name = decodeURIComponent(emoji ?? "");
 					message.reactions = [
 						...(message.reactions ?? []).filter((r) => r.emoji.name !== name),
 						{ count: 1, me: true, emoji: { id: null, name } },
 					];
+
 					return noContent();
 				}),
 		],
@@ -431,11 +448,11 @@ export function startFakeDiscord(
 			([channelId, messageId, emoji]) =>
 				withChannel(channelId, (_, list) => {
 					const message = list.find((m) => m.id === messageId);
+
 					if (!message) return unknownMessage();
 					const name = decodeURIComponent(emoji ?? "");
-					message.reactions = message.reactions?.filter(
-						(r) => r.emoji.name !== name,
-					);
+					message.reactions = message.reactions?.filter((r) => r.emoji.name !== name);
+
 					return noContent();
 				}),
 		],
@@ -444,8 +461,9 @@ export function startFakeDiscord(
 	function serveFile(request: RecordedRequest) {
 		const [attachmentId] = request.path.slice(CDN_PREFIX.length + 1).split("/");
 		const data = files.get(attachmentId ?? "");
-		const expired =
-			Number.parseInt(request.query.ex ?? "0", 16) * 1000 <= now();
+
+		const expired = Number.parseInt(request.query.ex ?? "0", 16) * 1000 <= now();
+
 		return data === undefined || expired
 			? new Response("This content is no longer available.", { status: 404 })
 			: new Response(data);
@@ -457,29 +475,37 @@ export function startFakeDiscord(
 				(candidate.method ?? request.method) === request.method &&
 				candidate.path.test(request.path),
 		);
+
 		if (intercept) {
 			intercept.times = (intercept.times ?? 1) - 1;
-			if (intercept.times <= 0)
-				intercepts.splice(intercepts.indexOf(intercept), 1);
+
+			if (intercept.times <= 0) intercepts.splice(intercepts.indexOf(intercept), 1);
+
 			return Response.json(intercept.body ?? {}, {
 				status: intercept.status,
 				headers: intercept.headers,
 			});
 		}
+
 		if (!isApi) return serveFile(request);
+
 		if (!tokenValid || request.authorization !== TOKEN) {
 			return error(401, "401: Unauthorized", 0);
 		}
+
 		for (const [method, pattern, handler] of routes) {
 			const match = method === request.method && pattern.exec(request.path);
+
 			if (match) return handler(match.slice(1), request);
 		}
+
 		return error(404, "404: Not Found", 0);
 	}
 
 	async function handle(incoming: Request): Promise<Response> {
 		const url = new URL(incoming.url);
 		const isApi = url.pathname.startsWith(API_PREFIX);
+
 		const request: RecordedRequest = {
 			at: now(),
 			method: incoming.method,
@@ -487,16 +513,17 @@ export function startFakeDiscord(
 			query: Object.fromEntries(url.searchParams),
 			authorization: incoming.headers.get("authorization"),
 			userAgent: incoming.headers.get("user-agent"),
-			body: incoming.body
-				? await incoming.json().catch(() => undefined)
-				: undefined,
+			body: incoming.body ? await incoming.json().catch(() => undefined) : undefined,
 		};
+
 		requests.push(request);
 
 		inFlight += 1;
 		maxInFlight = Math.max(maxInFlight, inFlight);
+
 		try {
 			if (options.latencyMs) await Bun.sleep(options.latencyMs);
+
 			return await respond(request, isApi);
 		} finally {
 			inFlight -= 1;

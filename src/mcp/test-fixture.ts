@@ -30,11 +30,9 @@ import type { Deps } from "./tool";
  *   const { call } = await connect(archive.deps);
  *   const { text } = await call("read_messages", { channel_id: general });
  */
-export function createArchive({
-	dbPath = ":memory:",
-	dataDir = "/nonexistent",
-} = {}) {
+export function createArchive({ dbPath = ":memory:", dataDir = "/nonexistent" } = {}) {
 	const db = openDb(dbPath, { migrate: true });
+
 	const deps: Deps = {
 		db,
 		config: { dbPath, dataDir },
@@ -42,19 +40,18 @@ export function createArchive({
 	};
 
 	let sequence = 0;
+
 	/** A unique snowflake created at the given time. */
-	const idAt = (at: string) =>
-		String(BigInt(msToSnowflake(Date.parse(at))) + BigInt(++sequence));
+	const idAt = (at: string) => String(BigInt(msToSnowflake(Date.parse(at))) + BigInt(++sequence));
+
 	const newId = () => idAt("2020-01-01T00:00:00Z");
 
-	function user(
-		username: string,
-		values: Partial<typeof users.$inferInsert> = {},
-	) {
+	function user(username: string, values: Partial<typeof users.$inferInsert> = {}) {
 		const id = newId();
 		db.insert(users)
 			.values({ id, username, updatedAt: 0, ...values })
 			.run();
+
 		return id;
 	}
 
@@ -80,16 +77,13 @@ export function createArchive({
 
 		guild(name: string) {
 			const id = newId();
-			db.insert(guilds)
-				.values({ id, name, isOwner: false, syncEnabled: true })
-				.run();
+			db.insert(guilds).values({ id, name, isOwner: false, syncEnabled: true }).run();
+
 			return id;
 		},
 
 		/** A fully backfilled text channel unless `values` says otherwise. */
-		channel(
-			values: Partial<typeof channels.$inferInsert> & { recipients?: string[] },
-		) {
+		channel(values: Partial<typeof channels.$inferInsert> & { recipients?: string[] }) {
 			const { recipients = [], ...channel } = values;
 			const id = newId();
 			db.insert(channels)
@@ -102,9 +96,11 @@ export function createArchive({
 					...channel,
 				})
 				.run();
+
 			for (const userId of recipients) {
 				db.insert(channelRecipients).values({ channelId: id, userId }).run();
 			}
+
 			return id;
 		},
 
@@ -113,10 +109,7 @@ export function createArchive({
 		 * daemon does.
 		 */
 		message(
-			values: Pick<
-				typeof messages.$inferInsert,
-				"channelId" | "authorId" | "content"
-			> &
+			values: Pick<typeof messages.$inferInsert, "channelId" | "authorId" | "content"> &
 				Partial<typeof messages.$inferInsert> & {
 					at: string;
 					mentions?: string[];
@@ -137,9 +130,11 @@ export function createArchive({
 					...message,
 				})
 				.run();
+
 			for (const userId of mentions) {
 				db.insert(messageMentions).values({ messageId: id, userId }).run();
 			}
+
 			for (const file of files) {
 				db.insert(attachments)
 					.values({
@@ -156,10 +151,11 @@ export function createArchive({
 
 			const inChannel = eq(channels.id, message.channelId);
 			const bounds = db.select().from(channels).where(inChannel).get();
-			const isNewest =
-				!bounds?.newestSyncedId || isNewer(id, bounds.newestSyncedId);
-			const isOldest =
-				!bounds?.oldestSyncedId || isNewer(bounds.oldestSyncedId, id);
+
+			const isNewest = !bounds?.newestSyncedId || isNewer(id, bounds.newestSyncedId);
+
+			const isOldest = !bounds?.oldestSyncedId || isNewer(bounds.oldestSyncedId, id);
+
 			db.update(channels)
 				.set({
 					...(isNewest && { newestSyncedId: id, lastMessageId: id }),
@@ -167,6 +163,7 @@ export function createArchive({
 				})
 				.where(inChannel)
 				.run();
+
 			return id;
 		},
 
@@ -180,8 +177,8 @@ export type Archive = ReturnType<typeof createArchive>;
 
 /** Connects an MCP client to a server over `deps`, through the SDK's in-memory transport. */
 export async function connect(deps: Deps) {
-	const [clientTransport, serverTransport] =
-		InMemoryTransport.createLinkedPair();
+	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+
 	const client = new Client({ name: "test", version: "0.0.0" });
 	await createServer(deps).connect(serverTransport);
 	await client.connect(clientTransport);
@@ -191,13 +188,13 @@ export async function connect(deps: Deps) {
 		/** Calls a tool and returns its text and whether it was an error. */
 		async call(name: string, args: Record<string, unknown> = {}) {
 			const result = await client.callTool({ name, arguments: args });
+
 			const text = Array.isArray(result.content)
 				? result.content
-						.map((part) =>
-							part.type === "text" ? part.text : `<${part.type}>`,
-						)
+						.map((part) => (part.type === "text" ? part.text : `<${part.type}>`))
 						.join("\n")
 				: "";
+
 			return { text, isError: result.isError === true };
 		},
 	};

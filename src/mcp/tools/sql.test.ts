@@ -12,6 +12,7 @@ const directory = mkdtempSync(join(tmpdir(), "discord-mcp-sql-"));
 const dbPath = join(directory, "discord.db");
 const archive = createArchive({ dbPath });
 const channelId = archive.channel({ name: "general" });
+
 const messageId = archive.message({
 	channelId,
 	authorId: archive.accountId,
@@ -34,6 +35,7 @@ test("caps the rows and says that more exist", async () => {
 	const output = await run(
 		"WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n LIMIT 5) SELECT x FROM n",
 	);
+
 	expect(output).toBe(
 		"x\n1\n2\n(First 2 rows shown, more exist. Add LIMIT and OFFSET to page, aggregate, or raise max_rows.)",
 	);
@@ -48,20 +50,18 @@ test.each([
 	"INSERT INTO messages (id) VALUES (1) RETURNING id",
 ])("rejects %p and leaves the data alone", async (query) => {
 	await expect(run(query)).rejects.toThrow(ToolError);
-	expect(await run("SELECT count(*) AS n FROM messages")).toBe(
-		"n\n1\n(1 row.)",
-	);
+	expect(await run("SELECT count(*) AS n FROM messages")).toBe("n\n1\n(1 row.)");
 });
 
 test("stops a query that would run forever", async () => {
 	const started = performance.now();
+
 	const runaway = run(
 		"WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT count(*) FROM n",
 		300,
 	);
-	await expect(runaway).rejects.toThrow(
-		"The query was stopped after 0.3 seconds",
-	);
+
+	await expect(runaway).rejects.toThrow("The query was stopped after 0.3 seconds");
 	// The call returns once the child process is gone, not merely abandoned.
 	expect(performance.now() - started).toBeLessThan(3000);
 });

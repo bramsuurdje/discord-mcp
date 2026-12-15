@@ -14,10 +14,7 @@ test.each([
 	["deploy friday OR monday", '"deploy" AND ("friday" OR "monday")'],
 	["a OR b OR c d", '("a" OR "b" OR "c") AND "d"'],
 	["deploy -staging", '("deploy") NOT "staging"'],
-	[
-		'deploy now -"dry run" -test*',
-		'("deploy" AND "now") NOT "dry run" NOT "test"*',
-	],
+	['deploy now -"dry run" -test*', '("deploy" AND "now") NOT "dry run" NOT "test"*'],
 	["a OR -b c", '(("a" OR "c")) NOT "b"'],
 	// Lowercase operators are ordinary words; the implied AND needs no keyword.
 	["cats or dogs", '"cats" AND "or" AND "dogs"'],
@@ -45,22 +42,19 @@ test.each([
 	['""', undefined],
 	["-only -excluded", undefined],
 	["   ", undefined],
-])(
-	"hostile input %p is searchable text or a clear error",
-	(query, expected) => {
-		if (expected === undefined) {
-			expect(() => compileSearchQuery(query)).toThrow(ToolError);
-			return;
-		}
-		const compiled = compileSearchQuery(query);
-		expect(compiled).toBe(expected);
+])("hostile input %p is searchable text or a clear error", (query, expected) => {
+	if (expected === undefined) {
+		expect(() => compileSearchQuery(query)).toThrow(ToolError);
 
-		// SQLite accepts every compiled expression: user text never becomes a syntax error.
-		const db = openDb(":memory:", { migrate: true });
-		expect(() =>
-			db.all(
-				sql`SELECT rowid FROM messages_fts WHERE messages_fts MATCH ${compiled}`,
-			),
-		).not.toThrow();
-	},
-);
+		return;
+	}
+
+	const compiled = compileSearchQuery(query);
+	expect(compiled).toBe(expected);
+
+	// SQLite accepts every compiled expression: user text never becomes a syntax error.
+	const db = openDb(":memory:", { migrate: true });
+	expect(() =>
+		db.all(sql`SELECT rowid FROM messages_fts WHERE messages_fts MATCH ${compiled}`),
+	).not.toThrow();
+});

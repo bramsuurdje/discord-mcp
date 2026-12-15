@@ -2,8 +2,7 @@ import { expect, test } from "bun:test";
 import { createLimiter } from "../src/discord/limiter";
 import { fakeClock } from "./harness";
 
-const gaps = (times: number[]) =>
-	times.slice(1).map((time, index) => time - (times[index] ?? 0));
+const gaps = (times: number[]) => times.slice(1).map((time, index) => time - (times[index] ?? 0));
 
 test("requests start at least one interval apart and never overlap", async () => {
 	const clock = fakeClock();
@@ -48,8 +47,8 @@ test("a retry keeps the gate: it is paced, and nothing else runs before it", asy
 	const limiter = createLimiter({ intervalMs: 1000, clock });
 	const started = clock.now();
 	const attempts: [string, number][] = [];
-	const attempt = (name: string) =>
-		attempts.push([name, clock.now() - started]);
+
+	const attempt = (name: string) => attempts.push([name, clock.now() - started]);
 
 	await Promise.all([
 		limiter.run(async (slot) => {
@@ -78,6 +77,7 @@ test("a failed request does not block the ones queued behind it", async () => {
 	const failed = limiter.run(async () => {
 		throw new Error("boom");
 	});
+
 	const next = limiter.run(async () => "ok");
 
 	await expect(failed).rejects.toThrow("boom");

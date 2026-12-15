@@ -113,9 +113,7 @@ const embedSchema = z.looseObject({
 	description: z.string().optional(),
 	author: z.looseObject({ name: z.string().optional() }).optional(),
 	footer: z.looseObject({ text: z.string().optional() }).optional(),
-	fields: z
-		.array(z.looseObject({ name: z.string(), value: z.string() }))
-		.optional(),
+	fields: z.array(z.looseObject({ name: z.string(), value: z.string() })).optional(),
 });
 
 const pollSchema = z.looseObject({
@@ -163,7 +161,11 @@ export const messageSchema = z.object({
 });
 
 export type DiscordUser = z.output<typeof userSchema>;
+
 export type DiscordGuild = z.output<typeof guildSchema>;
+
 export type DiscordRole = z.output<typeof roleSchema>;
+
 export type DiscordChannel = z.output<typeof channelSchema>;
+
 export type DiscordMessage = z.output<typeof messageSchema>;

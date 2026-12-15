@@ -28,11 +28,13 @@ export function openDb(path: string, options: { migrate: boolean }) {
 	client.run("PRAGMA busy_timeout = 5000");
 
 	const db = drizzle(client, { schema });
+
 	if (options.migrate) {
 		migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
 	} else {
 		assertSchemaIsCurrent(client);
 	}
+
 	return db;
 }
 
@@ -45,6 +47,7 @@ export type Db = ReturnType<typeof openDb>;
 export function openReadonlyClient(path: string): Database {
 	const client = new Database(path, { readonly: true, safeIntegers: true });
 	client.run("PRAGMA busy_timeout = 5000");
+
 	return client;
 }
 
@@ -52,11 +55,11 @@ function assertSchemaIsCurrent(client: Database) {
 	const expected = readMigrationFiles({
 		migrationsFolder: MIGRATIONS_FOLDER,
 	}).at(-1)?.folderMillis;
+
 	const hasMigrationsTable = client
-		.query(
-			"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'",
-		)
+		.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'")
 		.get();
+
 	const applied = hasMigrationsTable
 		? client
 				.query<{ latest: bigint | null }, []>(
@@ -65,11 +68,7 @@ function assertSchemaIsCurrent(client: Database) {
 				.get()?.latest
 		: null;
 
-	if (
-		expected === undefined ||
-		applied == null ||
-		Number(applied) !== expected
-	) {
+	if (expected === undefined || applied == null || Number(applied) !== expected) {
 		throw new Error(
 			"The database schema is missing or out of date. Start discord-sync first: it creates and migrates the database.",
 		);

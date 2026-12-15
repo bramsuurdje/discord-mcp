@@ -4,30 +4,12 @@ import { and, count, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { attachments, messages } from "../../db/schema";
 import { channelsOfGuild, contains, startsWith } from "../filters";
-import {
-	fields,
-	fmtBytes,
-	fmtCount,
-	lines,
-	nextPage,
-	pageRange,
-} from "../format";
-import {
-	requireAttachment,
-	requireChannel,
-	requireGuild,
-	requireUser,
-} from "../lookup";
+import { fields, fmtBytes, fmtCount, lines, nextPage, pageRange } from "../format";
+import { requireAttachment, requireChannel, requireGuild, requireUser } from "../lookup";
 import { type Attachment, describeAttachment } from "../message-view";
 import { loadUsers, underChannelHeaders, userName } from "../names";
 import { outcome, submit } from "../outbox";
-import {
-	idParam,
-	limitParam,
-	offsetParam,
-	timeParam,
-	userParam,
-} from "../params";
+import { idParam, limitParam, offsetParam, timeParam, userParam } from "../params";
 import { parseTimePoint, sentAfter, sentAt, sentBefore } from "../time";
 import { type Deps, queues, READ_ONLY, tool } from "../tool";
 
@@ -61,9 +43,7 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 	const { db, config } = deps;
 
 	const localFile = (attachment: Attachment) =>
-		attachment.localPath === null
-			? undefined
-			: resolve(config.dataDir, attachment.localPath);
+		attachment.localPath === null ? undefined : resolve(config.dataDir, attachment.localPath);
 
 	server.registerTool(
 		"list_attachments",
@@ -73,22 +53,14 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 				"Lists files attached to messages, newest first, grouped under their channel: `[file <attachment id>] name · type · size · when · who · message id`, marked `downloaded` when the file is already on disk. Filter by place, author, content type, filename and time. Next: get_attachment attachment_id=… to open a file, get_message or read_messages around=<message id> for the message it belongs to.",
 			inputSchema: z.strictObject({
 				guild_id: idParam("Only files posted in this guild.").optional(),
-				channel_id: idParam(
-					"Only files posted in this channel, DM or thread.",
-				).optional(),
+				channel_id: idParam("Only files posted in this channel, DM or thread.").optional(),
 				author_id: userParam("Only files posted by this user.").optional(),
 				content_type: z
 					.string()
 					.min(1)
 					.optional()
-					.describe(
-						"Content type or its prefix: `image/`, `video/`, `application/pdf`.",
-					),
-				query: z
-					.string()
-					.min(1)
-					.optional()
-					.describe("Part of the filename, case-insensitive."),
+					.describe("Content type or its prefix: `image/`, `video/`, `application/pdf`."),
+				query: z.string().min(1).optional().describe("Part of the filename, case-insensitive."),
 				before: timeParam("Only files posted before this point.").optional(),
 				after: timeParam("Only files posted after this point.").optional(),
 				limit: limitParam(30, 100),
@@ -98,35 +70,25 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 		},
 		tool(deps, ({ limit, offset, ...filter }) => {
 			if (filter.guild_id) requireGuild(db, filter.guild_id);
+
 			if (filter.channel_id) requireChannel(db, filter.channel_id);
 
 			const where = and(
-				filter.channel_id
-					? eq(attachments.channelId, filter.channel_id)
-					: undefined,
+				filter.channel_id ? eq(attachments.channelId, filter.channel_id) : undefined,
 				filter.guild_id
 					? inArray(attachments.channelId, channelsOfGuild(db, filter.guild_id))
 					: undefined,
-				filter.author_id
-					? eq(messages.authorId, requireUser(db, filter.author_id).id)
-					: undefined,
-				filter.content_type
-					? startsWith(attachments.contentType, filter.content_type)
-					: undefined,
+				filter.author_id ? eq(messages.authorId, requireUser(db, filter.author_id).id) : undefined,
+				filter.content_type ? startsWith(attachments.contentType, filter.content_type) : undefined,
 				filter.query ? contains(attachments.filename, filter.query) : undefined,
 				filter.before
-					? sentBefore(
-							attachments.messageId,
-							parseTimePoint("before", filter.before),
-						)
+					? sentBefore(attachments.messageId, parseTimePoint("before", filter.before))
 					: undefined,
 				filter.after
-					? sentAfter(
-							attachments.messageId,
-							parseTimePoint("after", filter.after),
-						)
+					? sentAfter(attachments.messageId, parseTimePoint("after", filter.after))
 					: undefined,
 			);
+
 			const ofMessage = eq(messages.id, attachments.messageId);
 
 			const total =
@@ -136,6 +98,7 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 					.innerJoin(messages, ofMessage)
 					.where(where)
 					.get()?.n ?? 0;
+
 			const page = db
 				.select({ attachment: attachments, authorId: messages.authorId })
 				.from(attachments)
@@ -145,9 +108,8 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 				.limit(limit)
 				.offset(offset)
 				.all();
-			const authors = loadUsers(db, [
-				...new Set(page.map((row) => row.authorId)),
-			]);
+
+			const authors = loadUsers(db, [...new Set(page.map((row) => row.authorId))]);
 
 			return lines(
 				`Attachments ${pageRange(offset, page.length, total)}, newest first. Times are UTC.`,
@@ -173,15 +135,14 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 			title: "Get attachment",
 			description: `Opens an attached file. If it is not on disk yet it is downloaded from Discord first (queued, usually a few seconds). Images (PNG, JPEG, GIF, WebP up to ${fmtBytes(MAX_IMAGE_BYTES)}) are returned as an image, text files as text (the first ${fmtCount(MAX_TEXT_BYTES)} bytes), and anything else as its metadata and the path of the downloaded file. Find attachment ids in read_messages and get_message (\`[file <id>]\`) or with list_attachments.`,
 			inputSchema: z.strictObject({
-				attachment_id: idParam(
-					"The attachment to open: the id after `file` in `[file <id>]`.",
-				),
+				attachment_id: idParam("The attachment to open: the id after `file` in `[file <id>]`."),
 			}),
 			annotations: queues({ destructive: false, idempotent: true }),
 		},
 		tool(deps, async ({ attachment_id }) => {
 			const known = requireAttachment(db, attachment_id);
 			const knownPath = localFile(known);
+
 			if (!knownPath || !(await Bun.file(knownPath).exists())) {
 				const item = await submit(
 					deps,
@@ -189,12 +150,14 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 					{ attachmentId: attachment_id },
 					DOWNLOAD_WAIT_MS,
 				);
+
 				if (item.status !== "done") return outcome(deps, item);
 			}
 
 			const attachment = requireAttachment(db, attachment_id);
 			const path = localFile(attachment);
 			const file = path ? Bun.file(path) : undefined;
+
 			if (!path || !file || !(await file.exists())) {
 				throw new Error(
 					`attachment ${attachment_id} was downloaded but its file is missing (${path ?? "no path recorded"})`,
@@ -206,6 +169,7 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 				attachment.description && `Alt text: ${attachment.description}`,
 				`File: ${path}`,
 			);
+
 			const type = mediaType(attachment);
 
 			if (IMAGE_TYPES.includes(type) && file.size <= MAX_IMAGE_BYTES) {
@@ -218,6 +182,7 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 					},
 				];
 			}
+
 			if (type.startsWith("text/") || TEXT_TYPES.includes(type)) {
 				return lines(
 					summary,
@@ -227,6 +192,7 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 					await file.slice(0, MAX_TEXT_BYTES).text(),
 				);
 			}
+
 			return lines(
 				summary,
 				IMAGE_TYPES.includes(type)

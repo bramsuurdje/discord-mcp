@@ -67,6 +67,7 @@ export function registerChannelTools(server: McpServer, deps: Deps) {
 		},
 		tool(deps, ({ guild_id, kind, parent_id, query, limit, offset }) => {
 			if (guild_id) requireGuild(db, guild_id);
+
 			if (parent_id) requireChannel(db, parent_id);
 
 			const where = and(
@@ -82,25 +83,21 @@ export function registerChannelTools(server: McpServer, deps: Deps) {
 									.select({ id: channelRecipients.channelId })
 									.from(channelRecipients)
 									.innerJoin(users, eq(users.id, channelRecipients.userId))
-									.where(
-										or(
-											contains(users.username, query),
-											contains(users.globalName, query),
-										),
-									),
+									.where(or(contains(users.username, query), contains(users.globalName, query))),
 							),
 						)
 					: undefined,
 			);
 
-			const total =
-				db.select({ n: count() }).from(channels).where(where).get()?.n ?? 0;
+			const total = db.select({ n: count() }).from(channels).where(where).get()?.n ?? 0;
+
 			const page = channelRows(db)
 				.where(where)
 				.orderBy(byLastActivity, channels.id)
 				.limit(limit)
 				.offset(offset)
 				.all();
+
 			const messageCounts = new Map(
 				db
 					.select({ channelId: messages.channelId, n: count() })
@@ -120,11 +117,11 @@ export function registerChannelTools(server: McpServer, deps: Deps) {
 				`Channels ${pageRange(offset, page.length, total)}, most recently active first. Times are UTC.`,
 				...page.map((row) => {
 					const { channel } = row;
+
 					return fields(
 						`${guild_id ? channelName(row) : channelPath(row)} (channel ${channel.id})`,
 						channelKind(channel.type) ?? `type ${channel.type}`,
-						isMessageChannel(channel.type) &&
-							plural(messageCounts.get(channel.id) ?? 0, "message"),
+						isMessageChannel(channel.type) && plural(messageCounts.get(channel.id) ?? 0, "message"),
 						lastActivity(channel),
 						channel.archived && "archived",
 						syncMarker(channel),
@@ -150,18 +147,18 @@ export function registerChannelTools(server: McpServer, deps: Deps) {
 			const row = requireChannel(db, channel_id);
 			const { channel } = row;
 			const stored = storedMessages(db, channel_id);
+
 			const threadCount =
-				db
-					.select({ n: count() })
-					.from(channels)
-					.where(eq(channels.parentId, channel_id))
-					.get()?.n ?? 0;
+				db.select({ n: count() }).from(channels).where(eq(channels.parentId, channel_id)).get()
+					?.n ?? 0;
+
 			const recipients = db
 				.select({ user: users })
 				.from(channelRecipients)
 				.innerJoin(users, eq(users.id, channelRecipients.userId))
 				.where(eq(channelRecipients.channelId, channel_id))
 				.all();
+
 			const topAuthors = db
 				.select({ authorId: messages.authorId, n: count() })
 				.from(messages)
@@ -170,10 +167,12 @@ export function registerChannelTools(server: McpServer, deps: Deps) {
 				.orderBy(desc(sql`count(*)`))
 				.limit(TOP_AUTHORS)
 				.all();
+
 			const authors = loadUsers(
 				db,
 				topAuthors.map((author) => author.authorId),
 			);
+
 			const readable = isMessageChannel(channel.type);
 
 			return lines(
@@ -184,19 +183,15 @@ export function registerChannelTools(server: McpServer, deps: Deps) {
 					channel.archived && "archived",
 					channel.locked && "locked",
 				),
-				channel.guildId !== null &&
-					`Guild: ${row.guildName} (guild ${channel.guildId})`,
-				channel.parentId !== null &&
-					`Parent: ${row.parentName} (channel ${channel.parentId})`,
+				channel.guildId !== null && `Guild: ${row.guildName} (guild ${channel.guildId})`,
+				channel.parentId !== null && `Parent: ${row.parentName} (channel ${channel.parentId})`,
 				channel.topic && `Topic: ${channel.topic}`,
 				recipients.length > 0 &&
 					`Recipients: ${fields(...recipients.map(({ user }) => userLabel(user)))}`,
 				readable &&
 					`Messages: ${fields(
 						`${plural(stored.n, "message")} stored`,
-						stored.oldest &&
-							stored.newest &&
-							sentRange(stored.oldest, stored.newest),
+						stored.oldest && stored.newest && sentRange(stored.oldest, stored.newest),
 					)}`,
 				readable && `History: ${historyStatus(channel)}.`,
 				readable && `Freshness: ${headStatus(channel)}.`,

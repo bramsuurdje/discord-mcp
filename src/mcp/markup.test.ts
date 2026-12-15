@@ -9,12 +9,14 @@ test("renders mentions, emoji and timestamps the way Discord shows them", () => 
 	const bob = archive.user("bob");
 	const guild = archive.guild("Babel HQ");
 	const dev = archive.channel({ guildId: guild, name: "dev" });
+
 	const thread = archive.channel({
 		guildId: guild,
 		name: "Fix login",
 		type: 11,
 		parentId: dev,
 	});
+
 	const dm = archive.channel({ type: 1, recipients: [alice] });
 	archive.db
 		.insert(roles)
@@ -35,6 +37,7 @@ test("renders mentions, emoji and timestamps the way Discord shows them", () => 
 		"unknown <@700000000000000004> <#700000000000000005> <@&700000000000000006>",
 		"not markup: <b> a < b > c <t:99999999999999999999> <@abc>",
 	];
+
 	const render = loadMarkupRenderer(archive.db, texts);
 
 	expect(texts.map(render)).toEqual([

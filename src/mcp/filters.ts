@@ -17,10 +17,7 @@ export const startsWith = (column: AnyColumn, text: string) =>
 
 /** Subquery of the channel ids of a guild, for `inArray(x.channelId, …)`. */
 export const channelsOfGuild = (db: Db, guildId: string) =>
-	db
-		.select({ id: channels.id })
-		.from(channels)
-		.where(eq(channels.guildId, guildId));
+	db.select({ id: channels.id }).from(channels).where(eq(channels.guildId, guildId));
 
 /** Subquery of the ids of all DMs and group DMs. */
 export const dmChannels = (db: Db) =>

@@ -39,16 +39,14 @@ export async function runReadonlyQuery(options: {
 		);
 	}
 
-	const child = Bun.spawn(
-		[process.execPath, RUNNER, options.dbPath, String(options.maxRows)],
-		{
-			stdin: new Blob([options.query]),
-			stdout: "pipe",
-			stderr: "pipe",
-			timeout: options.timeoutMs,
-			killSignal: "SIGKILL",
-		},
-	);
+	const child = Bun.spawn([process.execPath, RUNNER, options.dbPath, String(options.maxRows)], {
+		stdin: new Blob([options.query]),
+		stdout: "pipe",
+		stderr: "pipe",
+		timeout: options.timeoutMs,
+		killSignal: "SIGKILL",
+	});
+
 	const [stdout, stderr, exitCode] = await Promise.all([
 		child.stdout.text(),
 		child.stderr.text(),
@@ -60,11 +58,13 @@ export async function runReadonlyQuery(options: {
 			`The query was stopped after ${options.timeoutMs / 1000} seconds. Narrow it: filter on an indexed column (messages.channel_id, messages.author_id, an id range for time), or aggregate less. describe_schema lists the indexes.`,
 		);
 	}
+
 	if (exitCode !== 0) {
 		throw new ToolError(
 			`SQLite rejected the query: ${stderr.trim().replace(/\.$/, "")}. query_sql takes one SELECT or WITH statement; describe_schema shows the tables and columns.`,
 		);
 	}
+
 	return stdout.trimEnd();
 }
 
@@ -89,12 +89,11 @@ export function registerSqlTools(server: McpServer, deps: Deps) {
 					and name not like 'messages\\_fts\\_%' escape '\\'
 				order by type, name
 			`);
+
 			return [
 				SCHEMA_NOTES,
 				// The migrations quote every identifier; none of them needs it.
-				...definitions.map(
-					(definition) => `${definition.sql.replaceAll("`", "")};`,
-				),
+				...definitions.map((definition) => `${definition.sql.replaceAll("`", "")};`),
 			].join("\n\n");
 		}),
 	);

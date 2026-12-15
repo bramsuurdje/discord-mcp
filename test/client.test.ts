@@ -12,6 +12,7 @@ beforeEach(() => {
 	fake = startFakeDiscord({ now: clock.now, latencyMs: 2 });
 	rateLimits = [];
 });
+
 afterEach(() => fake.stop());
 
 const createClient = () =>
@@ -30,10 +31,9 @@ const createClient = () =>
 	});
 
 const sent = () => fake.requests.map((request) => request.path);
+
 const gaps = () =>
-	fake.requests
-		.slice(1)
-		.map((request, index) => request.at - (fake.requests[index]?.at ?? 0));
+	fake.requests.slice(1).map((request, index) => request.at - (fake.requests[index]?.at ?? 0));
 
 test("authenticates as a user, without a Bot prefix", async () => {
 	const me = await createClient().getMe();

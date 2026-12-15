@@ -1,0 +1,5 @@
+{
+	"$schema": "./node_modules/oxfmt/configuration_schema.json",
+	"useTabs": true,
+	"ignorePatterns": ["drizzle/**", "tools/oxlint/anti-slop/**", "assets/**", "bun.lock"]
+}

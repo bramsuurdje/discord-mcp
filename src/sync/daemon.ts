@@ -22,6 +22,7 @@ import { applySyncConfig } from "./store";
 /** How often the outbox is checked when there is nothing to do. Local only: no request is sent. */
 const IDLE_POLL_MS = 500;
 const HEARTBEAT_MS = 10_000;
+
 /** How long a channel is left alone after its backfill failed unexpectedly. */
 const BACKFILL_RETRY_MS = 60 * 60_000;
 
@@ -99,6 +100,7 @@ export async function startDaemon(options: {
 				.run();
 		},
 	});
+
 	const ctx: SyncContext = { config, db, discord, clock, log };
 
 	function halt(reason: string) {
@@ -111,13 +113,17 @@ export async function startDaemon(options: {
 	async function identify() {
 		const me = await discord.getMe();
 		const state = db.select().from(syncState).get();
+
 		if (state && state.accountId !== me.id) {
 			halt(
 				`This database belongs to ${state.username} (${state.accountId}), but the token is for ${me.username} (${me.id}).`,
 			);
+
 			return;
 		}
+
 		const now = clock.now();
+
 		const account = {
 			accountId: me.id,
 			username: me.username,
@@ -126,6 +132,7 @@ export async function startDaemon(options: {
 			rateLimitedUntil: null,
 			fatalError: null,
 		};
+
 		db.insert(syncState)
 			.values({ id: 1, createdAt: now, ...account })
 			.onConflictDoUpdate({ target: syncState.id, set: account })
@@ -152,6 +159,7 @@ export async function startDaemon(options: {
 			db.update(syncState)
 				.set({ lastError: `${what}: ${message}`, lastErrorAt: clock.now() })
 				.run();
+
 			if (isTokenRejected(error)) halt(TOKEN_REJECTED);
 		}
 	}
@@ -166,20 +174,26 @@ export async function startDaemon(options: {
 			"sync",
 			async () => {
 				const next = await run.steps.next();
+
 				if (!next.done) {
 					run.requests += 1;
+
 					return;
 				}
+
 				activeRun = undefined;
 				const result = { requests: run.requests, ...next.value };
+
 				if (run.scope.type === "all") {
 					db.update(syncState).set({ discoveredAt: clock.now() }).run();
 				}
+
 				if (run.item) completeOutbox(db, run.item, result);
 				log.info("sync finished", { sync: run.scope, ...result });
 			},
 			(message) => {
 				activeRun = undefined;
+
 				if (run.item) failOutbox(db, run.item.id, message);
 			},
 		);
@@ -188,16 +202,20 @@ export async function startDaemon(options: {
 	/** Fetches one older page for the channel that is next in line. False when the archive is complete. */
 	async function backfill() {
 		const now = clock.now();
+
 		for (const [channelId, until] of parked) {
 			if (until <= now) parked.delete(channelId);
 		}
+
 		const channel = nextBackfillChannel(db, [...parked.keys()]);
+
 		if (!channel) return false;
 		await attempt(
 			`backfill of channel ${channel.id}`,
 			() => fetchHistoryPage(ctx, channel, "backfill"),
 			() => parked.set(channel.id, clock.now() + BACKFILL_RETRY_MS),
 		);
+
 		return true;
 	}
 
@@ -208,32 +226,42 @@ export async function startDaemon(options: {
 		// While a run is in progress only actions are claimed, so they cut in
 		// front of it. Claiming a `sync` sends nothing: it just becomes the run.
 		const item = claimNext(db, activeRun ? ACTION_KINDS : OUTBOX_KINDS);
+
 		if (item?.kind === "sync") {
 			startRun(item.payload.scope, item);
+
 			return true;
 		}
+
 		if (item) {
 			await attempt(
 				`${item.kind} #${item.id}`,
 				() => executeAction(ctx, item),
 				(message) => failOutbox(db, item.id, message),
 			);
+
 			return true;
 		}
+
 		if (activeRun) {
 			await advanceRun(activeRun);
+
 			return true;
 		}
+
 		// The only sync that starts on its own: the first one for this database.
 		// If it fails it is not retried until a restart or a queued `sync`.
 		if (!initialSyncConsidered) {
 			initialSyncConsidered = true;
 			const state = db.select().from(syncState).get();
+
 			if (state?.discoveredAt === null) {
 				startRun({ type: "all" });
+
 				return true;
 			}
 		}
+
 		return backfill();
 	}
 
@@ -245,6 +273,7 @@ export async function startDaemon(options: {
 				if (!signal.aborted) throw error;
 			}
 		}
+
 		log.info("stopped");
 	}
 
@@ -257,6 +286,7 @@ export async function startDaemon(options: {
 		() => db.update(syncState).set({ heartbeatAt: clock.now() }).run(),
 		HEARTBEAT_MS,
 	);
+
 	signal.addEventListener("abort", () => clearInterval(heartbeat), {
 		once: true,
 	});
@@ -268,6 +298,7 @@ export async function startDaemon(options: {
 			clearInterval(heartbeat);
 			throw error;
 		}
+
 		halt(TOKEN_REJECTED);
 	}
 

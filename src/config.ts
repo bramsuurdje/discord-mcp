@@ -15,13 +15,7 @@ const idList = z
 			.map((id) => id.trim())
 			.filter(Boolean),
 	)
-	.pipe(
-		z.array(
-			z
-				.string()
-				.regex(/^\d+$/, "expected a comma-separated list of Discord ids"),
-		),
-	);
+	.pipe(z.array(z.string().regex(/^\d+$/, "expected a comma-separated list of Discord ids")));
 
 const flag = z.enum(["true", "false"]).transform((value) => value === "true");
 
@@ -62,14 +56,10 @@ const mcpSchema = baseSchema
 		/** Bearer token clients must send in HTTP mode. */
 		MCP_AUTH_TOKEN: z.string().min(16).optional(),
 	})
-	.refine(
-		(env) => env.MCP_TRANSPORT === "stdio" || env.MCP_AUTH_TOKEN !== undefined,
-		{
-			path: ["MCP_AUTH_TOKEN"],
-			message:
-				"MCP_AUTH_TOKEN (16+ characters) is required when MCP_TRANSPORT=http",
-		},
-	);
+	.refine((env) => env.MCP_TRANSPORT === "stdio" || env.MCP_AUTH_TOKEN !== undefined, {
+		path: ["MCP_AUTH_TOKEN"],
+		message: "MCP_AUTH_TOKEN (16+ characters) is required when MCP_TRANSPORT=http",
+	});
 
 /** Filesystem layout under DATA_DIR, shared by both processes. */
 function paths(dataDir: string) {
@@ -81,22 +71,21 @@ function paths(dataDir: string) {
 }
 
 /** Empty variables count as unset, so `FOO=` in an env file falls back to the default. */
-function parse<Schema extends z.ZodType>(
-	schema: Schema,
-	env: NodeJS.ProcessEnv,
-): z.output<Schema> {
-	const set = Object.fromEntries(
-		Object.entries(env).filter(([, value]) => value !== ""),
-	);
+function parse<Schema extends z.ZodType>(schema: Schema, env: NodeJS.ProcessEnv): z.output<Schema> {
+	const set = Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ""));
+
 	const result = schema.safeParse(set);
+
 	if (!result.success) {
 		throw new Error(`Invalid configuration:\n${z.prettifyError(result.error)}`);
 	}
+
 	return result.data;
 }
 
 export function loadSyncConfig(env: NodeJS.ProcessEnv = process.env) {
 	const parsed = parse(syncSchema, env);
+
 	return {
 		...paths(parsed.DATA_DIR),
 		logLevel: parsed.LOG_LEVEL,
@@ -115,6 +104,7 @@ export function loadSyncConfig(env: NodeJS.ProcessEnv = process.env) {
 
 export function loadMcpConfig(env: NodeJS.ProcessEnv = process.env) {
 	const parsed = parse(mcpSchema, env);
+
 	return {
 		...paths(parsed.DATA_DIR),
 		logLevel: parsed.LOG_LEVEL,
@@ -126,4 +116,5 @@ export function loadMcpConfig(env: NodeJS.ProcessEnv = process.env) {
 }
 
 export type SyncConfig = ReturnType<typeof loadSyncConfig>;
+
 export type McpConfig = ReturnType<typeof loadMcpConfig>;

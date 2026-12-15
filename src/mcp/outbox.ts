@@ -29,6 +29,7 @@ import { type Deps, ToolError } from "./tool";
 export function follow(deps: Deps, itemId: number, waitMs: number) {
 	const { state } = daemonHealth(getAccount(deps.db));
 	const daemonIsUp = state === "running" || state === "rate_limited";
+
 	return waitForOutbox(deps.db, itemId, daemonIsUp ? waitMs : 0);
 }
 
@@ -43,11 +44,13 @@ export function submit<K extends OutboxKind>(
 	waitMs: number,
 ) {
 	const health = daemonHealth(getAccount(deps.db));
+
 	if (health.state === "stopped") {
 		throw new ToolError(
 			`Nothing was queued: discord-sync has stopped (${health.reason}). It has to be fixed and restarted before anything can reach Discord.`,
 		);
 	}
+
 	return follow(deps, enqueue(deps.db, kind, payload), waitMs);
 }
 
@@ -56,9 +59,12 @@ function target(item: OutboxItem): { channelId?: string; guildId?: string } {
 	switch (item.kind) {
 		case "sync": {
 			const { scope } = item.payload;
+
 			if (scope.type === "channel") return { channelId: scope.channelId };
+
 			return scope.type === "guild" ? { guildId: scope.guildId } : {};
 		}
+
 		case "download_attachment":
 			return {};
 		default:
@@ -69,6 +75,7 @@ function target(item: OutboxItem): { channelId?: string; guildId?: string } {
 /** Loads the names needed to describe `items`. */
 export function loadOutboxNames(db: Db, items: OutboxItem[]) {
 	const targets = items.map(target);
+
 	return {
 		channels: loadChannels(
 			db,
@@ -96,8 +103,10 @@ type OutboxNames = ReturnType<typeof loadOutboxNames>;
 function describeAction(item: OutboxItem, names: OutboxNames) {
 	const where = (channelId: string) => {
 		const channel = names.channels.get(channelId);
+
 		return channel ? channelPath(channel) : `channel ${channelId}`;
 	};
+
 	switch (item.kind) {
 		case "send_message":
 			return `send to ${where(item.payload.channelId)}: "${oneLine(item.payload.content, 60)}"`;
@@ -113,7 +122,9 @@ function describeAction(item: OutboxItem, names: OutboxNames) {
 			return `download attachment ${item.payload.attachmentId}`;
 		case "sync": {
 			const { scope } = item.payload;
+
 			if (scope.type === "channel") return `sync ${where(scope.channelId)}`;
+
 			return scope.type === "guild"
 				? `sync guild ${names.guilds.get(scope.guildId) ?? scope.guildId}`
 				: "sync everything";
@@ -124,14 +135,17 @@ function describeAction(item: OutboxItem, names: OutboxNames) {
 /** What a finished item produced, when that is more than "it worked". */
 function describeResult(item: OutboxItem, names: OutboxNames) {
 	if (item.result === null) return undefined;
+
 	switch (item.kind) {
 		case "send_message": {
 			const channel = names.channels.get(item.payload.channelId);
+
 			return fields(
 				`message ${item.result.messageId}`,
 				channel && jumpLink(channel.channel, item.result.messageId),
 			);
 		}
+
 		case "sync":
 			return `${plural(item.result.newMessages, "new message")} in ${plural(item.result.channelsUpdated, "channel")} (${plural(item.result.requests, "request")} to Discord)`;
 		case "download_attachment":
@@ -172,6 +186,7 @@ export function outcome(deps: Deps, item: OutboxItem) {
 	const now = Date.now();
 	const names = loadOutboxNames(deps.db, [item]);
 	const action = describeAction(item, names);
+
 	switch (item.status) {
 		case "failed":
 			throw new ToolError(
@@ -184,10 +199,12 @@ export function outcome(deps: Deps, item: OutboxItem) {
 		case "pending":
 		case "processing": {
 			const account = getAccount(deps.db);
+
 			const waiting =
 				daemonHealth(account, now).state === "down"
 					? `discord-sync looks down (last heartbeat ${fmtAgo(account.heartbeatAt, now)}), so it will only run once the daemon is started.`
 					: "It continues in the background.";
+
 			return `Queued as outbox #${item.id} (${action}), ${item.status === "pending" ? "not started yet" : "still running"}. ${waiting} Follow it with list_outbox${item.status === "pending" ? `, or withdraw it with cancel_outbox outbox_id=${item.id}` : ""}.`;
 		}
 	}

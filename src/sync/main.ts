@@ -13,6 +13,7 @@ const config = loadSyncConfig();
 const log = createLogger("sync", config.logLevel);
 
 const shutdown = new AbortController();
+
 for (const name of ["SIGTERM", "SIGINT"] as const) {
 	process.once(name, () => {
 		log.info("shutting down", { signal: name });
@@ -21,6 +22,7 @@ for (const name of ["SIGTERM", "SIGINT"] as const) {
 }
 
 const db = openDb(config.dbPath, { migrate: true });
+
 try {
 	const daemon = await startDaemon({
 		config,
@@ -28,6 +30,7 @@ try {
 		log,
 		signal: shutdown.signal,
 	});
+
 	await daemon.run();
 } catch (error) {
 	if (!shutdown.signal.aborted) throw error;
