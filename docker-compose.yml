@@ -1,0 +1,50 @@
+# discord-sync  ──►  SQLite (FTS5)  ◄──  discord-mcp
+#
+# Two containers from one image share the `discord-data` volume. Only
+# discord-sync talks to Discord; discord-mcp reads the database and queues
+# actions in it.
+services:
+  sync:
+    build: .
+    command: ["bun", "run", "src/sync/main.ts"]
+    restart: unless-stopped
+    environment:
+      DISCORD_TOKEN: ${DISCORD_TOKEN:?set DISCORD_TOKEN in .env}
+      DISCORD_USER_AGENT: ${DISCORD_USER_AGENT:-}
+      DISCORD_REQUEST_INTERVAL_MS: ${DISCORD_REQUEST_INTERVAL_MS:-1000}
+      SYNC_DMS: ${SYNC_DMS:-true}
+      SYNC_THREADS: ${SYNC_THREADS:-true}
+      SYNC_THREAD_INTERVAL_SECONDS: ${SYNC_THREAD_INTERVAL_SECONDS:-21600}
+      SYNC_INCLUDE_GUILDS: ${SYNC_INCLUDE_GUILDS:-}
+      SYNC_EXCLUDE_GUILDS: ${SYNC_EXCLUDE_GUILDS:-}
+      SYNC_EXCLUDE_CHANNELS: ${SYNC_EXCLUDE_CHANNELS:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - discord-data:/data
+    healthcheck:
+      test: ["CMD", "bun", "run", "src/sync/healthcheck.ts"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  mcp:
+    build: .
+    command: ["bun", "run", "src/mcp/main.ts"]
+    restart: unless-stopped
+    # discord-sync creates and migrates the database, so it has to be up first.
+    depends_on:
+      sync:
+        condition: service_healthy
+    environment:
+      MCP_TRANSPORT: http
+      MCP_PORT: 3000
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:?set MCP_AUTH_TOKEN in .env}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${MCP_PUBLISH:-127.0.0.1:3000}:3000"
+    volumes:
+      - discord-data:/data
+
+volumes:
+  discord-data:

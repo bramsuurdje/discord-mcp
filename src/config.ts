@@ -80,11 +80,15 @@ function paths(dataDir: string) {
 	};
 }
 
+/** Empty variables count as unset, so `FOO=` in an env file falls back to the default. */
 function parse<Schema extends z.ZodType>(
 	schema: Schema,
 	env: NodeJS.ProcessEnv,
 ): z.output<Schema> {
-	const result = schema.safeParse(env);
+	const set = Object.fromEntries(
+		Object.entries(env).filter(([, value]) => value !== ""),
+	);
+	const result = schema.safeParse(set);
 	if (!result.success) {
 		throw new Error(`Invalid configuration:\n${z.prettifyError(result.error)}`);
 	}

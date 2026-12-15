@@ -1,0 +1,11 @@
+.git
+node_modules
+data
+.env
+*.db
+*.db-shm
+*.db-wal
+**/*.test.ts
+test
+assets
+README.md
