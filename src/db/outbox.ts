@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "./index";
 import { OUTBOX_STATUS, outbox } from "./schema";
@@ -135,17 +135,28 @@ export function getOutboxItem(db: Db, itemId: number): OutboxItem | undefined {
 	return row && outboxItemSchema.parse(row);
 }
 
-/** Newest first. */
+/** A page of outbox items, newest first. */
 export function listOutbox(
 	db: Db,
-	filter: { status?: OutboxStatus; limit: number },
+	filter: {
+		kind?: OutboxKind;
+		statuses?: readonly OutboxStatus[];
+		limit: number;
+		offset?: number;
+	},
 ): OutboxItem[] {
 	return db
 		.select()
 		.from(outbox)
-		.where(filter.status && eq(outbox.status, filter.status))
-		.orderBy(asc(outbox.status), asc(outbox.id))
+		.where(
+			and(
+				filter.kind && eq(outbox.kind, filter.kind),
+				filter.statuses && inArray(outbox.status, [...filter.statuses]),
+			),
+		)
+		.orderBy(desc(outbox.id))
 		.limit(filter.limit)
+		.offset(filter.offset ?? 0)
 		.all()
 		.map((row) => outboxItemSchema.parse(row));
 }

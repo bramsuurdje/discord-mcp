@@ -1,10 +1,11 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { and, count, desc, eq, inArray } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../../db";
 import {
 	cancelOutbox,
 	getOutboxItem,
+	listOutbox,
 	type OutboxPayload,
 } from "../../db/outbox";
 import { OUTBOX_STATUS, outbox } from "../../db/schema";
@@ -120,21 +121,14 @@ export function registerActionTools(server: McpServer, deps: Deps) {
 					? { type: "guild", guildId: guild_id }
 					: { type: "all" };
 
-			const running = db
-				.select({ id: outbox.id })
-				.from(outbox)
-				.where(
-					and(
-						eq(outbox.kind, "sync"),
-						inArray(outbox.status, ["pending", "processing"]),
-					),
-				)
-				.all()
-				.flatMap(({ id }) => getOutboxItem(db, id) ?? [])
-				.find(
-					(item) =>
-						item.kind === "sync" && Bun.deepEquals(item.payload.scope, scope),
-				);
+			const running = listOutbox(db, {
+				kind: "sync",
+				statuses: ["pending", "processing"],
+				limit: 100,
+			}).find(
+				(item) =>
+					item.kind === "sync" && Bun.deepEquals(item.payload.scope, scope),
+			);
 			const item = running
 				? await follow(deps, running.id, wait_seconds * 1000)
 				: await submit(deps, "sync", { scope }, wait_seconds * 1000);
@@ -297,15 +291,11 @@ export function registerActionTools(server: McpServer, deps: Deps) {
 			const where = status ? eq(outbox.status, status) : undefined;
 			const total =
 				db.select({ n: count() }).from(outbox).where(where).get()?.n ?? 0;
-			const items = db
-				.select({ id: outbox.id })
-				.from(outbox)
-				.where(where)
-				.orderBy(desc(outbox.id))
-				.limit(limit)
-				.offset(offset)
-				.all()
-				.flatMap(({ id }) => getOutboxItem(db, id) ?? []);
+			const items = listOutbox(db, {
+				statuses: status && [status],
+				limit,
+				offset,
+			});
 			const names = loadOutboxNames(db, items);
 			const now = Date.now();
 
