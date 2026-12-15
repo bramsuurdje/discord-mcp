@@ -78,12 +78,16 @@ export type OutboxStatus = (typeof OUTBOX_STATUS)[number];
 export const OUTBOX_KINDS = Object.keys(OUTBOX_ACTIONS) as OutboxKind[];
 
 function itemSchema<K extends OutboxKind>(kind: K) {
+	// Read through an annotated Pick: plain `OUTBOX_ACTIONS[kind].payload` is
+	// typed as the union of every action's schema, which un-narrows OutboxItem.
+	const action: Pick<(typeof OUTBOX_ACTIONS)[K], "payload" | "result"> =
+		OUTBOX_ACTIONS[kind];
 	return z.object({
 		id: z.number(),
 		kind: z.literal(kind),
-		payload: OUTBOX_ACTIONS[kind].payload,
+		payload: action.payload,
 		status: z.enum(OUTBOX_STATUS),
-		result: OUTBOX_ACTIONS[kind].result.nullable(),
+		result: z.nullable(action.result),
 		error: z.string().nullable(),
 		createdAt: z.number(),
 		startedAt: z.number().nullable(),
