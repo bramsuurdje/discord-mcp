@@ -86,7 +86,7 @@ test("outbox items are claimed in order, once, and carry typed results", () => {
 });
 
 test("every action that can be queued can also be read back and claimed", () => {
-	expect(OUTBOX_KINDS.toSorted()).toEqual(Object.keys(OUTBOX_ACTIONS).toSorted());
+	expect<string[]>(OUTBOX_KINDS.toSorted()).toEqual(Object.keys(OUTBOX_ACTIONS).toSorted());
 });
 
 test("enqueue rejects payloads that do not match the action", () => {
