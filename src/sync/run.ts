@@ -27,6 +27,7 @@ import {
 	dmsFirst,
 	fetchHistoryPage,
 	holdsMessages,
+	inaccessible,
 	readable,
 	readChannel,
 } from "./history";
@@ -75,8 +76,7 @@ export async function* syncRun(
 				.where(and(eq(guilds.syncEnabled, true), isNull(guilds.leftAt)))
 				.all();
 			for (const guild of enabled) yield* refreshGuild(ctx, guild);
-			yield* scanStaleThreads(ctx, undefined);
-			yield* headSync(ctx, tally, undefined);
+			yield* syncChannels(ctx, tally, undefined);
 			break;
 		}
 		case "guild": {
@@ -97,8 +97,7 @@ export async function* syncRun(
 			}
 			const inGuild = eq(channels.guildId, guild.id);
 			yield* refreshGuild(ctx, guild);
-			yield* scanStaleThreads(ctx, inGuild);
-			yield* headSync(ctx, tally, inGuild);
+			yield* syncChannels(ctx, tally, inGuild);
 			break;
 		}
 		case "channel":
@@ -110,6 +109,23 @@ export async function* syncRun(
 		newMessages: tally.newMessages,
 		channelsUpdated: tally.channels.size,
 	};
+}
+
+/**
+ * Brings the messages of every channel in scope up to date, threads included.
+ * Channels go first: reading their messages is what reveals the ones the
+ * account cannot access, and those are then skipped by the thread scan instead
+ * of costing a second refused request each.
+ */
+async function* syncChannels(
+	ctx: SyncContext,
+	tally: Tally,
+	scope: SQL | undefined,
+): Steps {
+	yield* headSync(ctx, tally, scope);
+	yield* scanStaleThreads(ctx, scope);
+	// Picks up the threads the scan just found or saw new activity in.
+	yield* headSync(ctx, tally, scope);
 }
 
 /** Refreshes which guilds and DMs exist. */
@@ -170,22 +186,52 @@ async function* scanStaleThreads(
 }
 
 /**
+ * One page of a channel's threads, or `undefined` when Discord refuses to list
+ * them. For a forum that is its only content, so the refusal is recorded as the
+ * channel's access. Whether a text channel is readable is decided by reading
+ * its messages; there a refusal only means it has no thread list.
+ */
+function listThreads(
+	ctx: SyncContext,
+	parent: Channel,
+	page: { archived: boolean; offset: number },
+) {
+	const search = () => ctx.discord.searchThreads(parent.id, page);
+	if (!MESSAGE_CHANNEL_TYPES.includes(parent.type)) {
+		return readChannel(ctx, parent.id, search);
+	}
+	return search().catch((error: unknown) => {
+		if (!inaccessible(error)) throw error;
+		ctx.log.info("threads cannot be listed", { channelId: parent.id });
+		return undefined;
+	});
+}
+
+/**
  * Lists the threads under a channel, active ones first and then archived ones,
- * and stores them as channels. `threadsScannedAt` is only set when the scan
- * runs to completion, so an interrupted scan is redone in full.
+ * and stores them as channels. `threadsScannedAt` is set when the scan runs to
+ * completion or Discord refuses it, so an interrupted scan is redone in full
+ * and a refused one is not repeated on every sync.
  */
 async function* scanThreads(ctx: SyncContext, parent: Channel): Steps {
 	// Results are ordered by last activity. Once a full scan has completed, a
 	// thread we already hold unchanged means everything after it is known too.
 	const incremental = parent.threadsScannedAt !== null;
+	const markScanned = () =>
+		ctx.db
+			.update(channels)
+			.set({ threadsScannedAt: ctx.clock.now() })
+			.where(eq(channels.id, parent.id))
+			.run();
 
 	for (const archived of [false, true]) {
 		for (let offset = 0, more = true; more; ) {
-			const page = await readChannel(ctx, parent.id, () =>
-				ctx.discord.searchThreads(parent.id, { archived, offset }),
-			);
+			const page = await listThreads(ctx, parent, { archived, offset });
 			yield;
-			if (!page) return;
+			if (!page) {
+				markScanned();
+				return;
+			}
 
 			const caughtUp = incremental && hasUnchangedThread(ctx.db, page.threads);
 			saveThreads(ctx.db, ctx.config, parent.guildId, page.threads);
@@ -202,11 +248,7 @@ async function* scanThreads(ctx: SyncContext, parent: Channel): Steps {
 		}
 	}
 
-	ctx.db
-		.update(channels)
-		.set({ threadsScannedAt: ctx.clock.now(), access: "ok" })
-		.where(eq(channels.id, parent.id))
-		.run();
+	markScanned();
 }
 
 function hasUnchangedThread(db: Db, threads: DiscordChannel[]) {

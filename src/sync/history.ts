@@ -56,7 +56,8 @@ export async function readChannel<T>(
 	}
 }
 
-function inaccessible(error: unknown) {
+/** How Discord says "you cannot read this": the access value to record, if the error is one. */
+export function inaccessible(error: unknown) {
 	if (!(error instanceof DiscordApiError)) return undefined;
 	if (error.status === 403) return "forbidden" as const;
 	if (error.status === 404) return "not_found" as const;

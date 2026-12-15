@@ -142,6 +142,33 @@ test("a channel the account cannot read is marked forbidden and never requested 
 	expect(toHidden()).toHaveLength(1);
 });
 
+test("a text channel whose threads cannot be listed stays readable", async () => {
+	const guild = h.fake.addGuild();
+	const channel = h.fake.addChannel(guild.id);
+	h.fake.addMessages(channel.id, 3);
+	h.fake.intercept({
+		path: new RegExp(`^/channels/${channel.id}/threads/search`),
+		status: 403,
+		body: { message: "Missing Access", code: 50001 },
+	});
+	const searches = () =>
+		h.fake.requests.filter((request) =>
+			request.path.endsWith("/threads/search"),
+		);
+
+	const daemon = await h.start();
+	await daemon.drain();
+
+	expect(channelRow(channel.id)?.access).toBe("ok");
+	expect(storedIds(channel.id)).toHaveLength(3);
+	expect(searches()).toHaveLength(1);
+
+	// The refusal is remembered like a completed scan: not repeated on the next sync.
+	h.fake.addMessage(channel.id);
+	expect((await sync(daemon))?.result).toMatchObject({ newMessages: 1 });
+	expect(searches()).toHaveLength(1);
+});
+
 test("a channel whose last message was deleted is not fetched again on every sync", async () => {
 	const guild = h.fake.addGuild();
 	const channel = h.fake.addChannel(guild.id);
@@ -437,13 +464,14 @@ test("a guild sync refreshes only that guild", async () => {
 	const item = await sync(daemon, { type: "guild", guildId: guild.id });
 
 	expect(item?.result).toMatchObject({ newMessages: 2, channelsUpdated: 2 });
-	// The new channel is scanned for threads; roles are fresh and left alone.
+	// Messages first, then the new channel is scanned for threads; roles are
+	// fresh and left alone.
 	expect(sentSince(mark)).toEqual([
 		`GET /guilds/${guild.id}/channels`,
-		`GET /channels/${added.id}/threads/search`,
-		`GET /channels/${added.id}/threads/search`,
 		`GET /channels/${added.id}/messages`,
 		`GET /channels/${channel.id}/messages`,
+		`GET /channels/${added.id}/threads/search`,
+		`GET /channels/${added.id}/threads/search`,
 	]);
 	expect(
 		h.db
