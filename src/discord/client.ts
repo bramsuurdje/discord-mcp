@@ -55,15 +55,45 @@ const errorBodySchema = z.object({
 	code: z.number().optional(),
 });
 
-const rateLimitBodySchema = z.object({ retry_after: z.number() });
+const rateLimitBodySchema = z.object({
+	retry_after: z.number(),
+	global: z.boolean().optional(),
+});
+
 const noContent = z.undefined();
 
 type Query = Record<string, string | number | boolean | undefined>;
+
+/** One 429, as reported to `onRateLimited`. */
+export type RateLimitHit = {
+	/** Method and path template, e.g. `GET /channels/:id/messages`. */
+	route: string;
+	/** When the request is retried. */
+	until: number;
+	/** `X-RateLimit-Scope` and `X-RateLimit-Bucket`, when Discord sent them. */
+	scope: string | null;
+	bucket: string | null;
+	/** The spacing the route is held to from now on. Absent when the 429 was not about the route. */
+	routeSpacingMs?: number;
+};
+
+/**
+ * A request path with its template: the same path with every id replaced by
+ * `:id`. The template names the route in logs and is what pacing is keyed on,
+ * so a limit learned in one channel holds for the same call in every channel.
+ */
+function route(strings: TemplateStringsArray, ...ids: string[]) {
+	return { path: String.raw(strings, ...ids), template: strings.join(":id") };
+}
 
 /**
  * The only code that talks to Discord. Every call resolves after exactly one
  * successful exchange; pacing, 429 waits and 5xx retries happen underneath, all
  * behind one serial limiter.
+ *
+ * A route that answers 429 is slowed down from then on: each 429 adds the wait
+ * Discord asked for to the spacing between requests to that route, so the
+ * steady state is no 429s instead of one for every request that came too soon.
  *
  * `onResponse` fires for every response received and `onRateLimited` for every
  * 429, so the daemon can keep `sync_state` up to date.
@@ -75,7 +105,7 @@ export function createDiscordClient(options: {
 	signal: AbortSignal;
 	log: Logger;
 	onResponse: () => void;
-	onRateLimited: (until: number) => void;
+	onRateLimited: (hit: RateLimitHit) => void;
 }) {
 	const { config, clock, signal, log } = options;
 
@@ -85,15 +115,24 @@ export function createDiscordClient(options: {
 		signal,
 	});
 
-	/** How long a 429 asks us to wait: the body's `retry_after`, else the `Retry-After` header. */
-	async function retryAfterMs(response: Response) {
+	/**
+	 * What a 429 asks for: how long to wait, and whether it is about the route.
+	 * Only Discord's own JSON body says so. A global limit, or a 429 from a proxy
+	 * in front of Discord (which only has a `Retry-After` header), is not.
+	 */
+	async function readRateLimit(response: Response) {
 		const body = rateLimitBodySchema.safeParse(await response.json().catch(() => undefined));
 
-		const seconds = body.success
-			? body.data.retry_after
-			: Number.parseFloat(response.headers.get("retry-after") ?? "");
+		if (body.success) {
+			return { waitMs: body.data.retry_after * 1000, aboutRoute: !body.data.global };
+		}
 
-		return Number.isFinite(seconds) ? seconds * 1000 : UNKNOWN_RETRY_AFTER_MS;
+		const seconds = Number.parseFloat(response.headers.get("retry-after") ?? "");
+
+		return {
+			waitMs: Number.isFinite(seconds) ? seconds * 1000 : UNKNOWN_RETRY_AFTER_MS,
+			aboutRoute: false,
+		};
 	}
 
 	/** Applies an exhausted bucket to all traffic: simpler and gentler than per-bucket bookkeeping. */
@@ -111,14 +150,16 @@ export function createDiscordClient(options: {
 	 * One paced exchange with Discord or its CDN. Retries 429s (after the wait
 	 * Discord asks for) and 5xx/network errors (with exponential backoff) while
 	 * holding the limiter, then hands the final response to `read`, which
-	 * consumes the body before the next request may start.
+	 * consumes the body before the next request may start. `routeName` is the
+	 * method and path template the exchange is paced and logged under.
 	 */
 	function send<T>(
+		routeName: string,
 		url: string,
 		init: RequestInit,
 		read: (response: Response) => Promise<T>,
 	): Promise<T> {
-		return limiter.run(async (slot) => {
+		return limiter.run(routeName, async (slot) => {
 			const backOff = (failures: number) =>
 				limiter.pauseUntil(clock.now() + BACKOFF_BASE_MS * 2 ** (failures - 1));
 
@@ -146,10 +187,18 @@ export function createDiscordClient(options: {
 				respectRateLimitHeaders(response.headers);
 
 				if (response.status === 429) {
-					const until = clock.now() + (await retryAfterMs(response)) + RATE_LIMIT_PAD_MS;
+					const limit = await readRateLimit(response);
+					const waitMs = limit.waitMs + RATE_LIMIT_PAD_MS;
+					const until = clock.now() + waitMs;
 
 					limiter.pauseUntil(until);
-					options.onRateLimited(until);
+					options.onRateLimited({
+						route: routeName,
+						until,
+						scope: response.headers.get("x-ratelimit-scope"),
+						bucket: response.headers.get("x-ratelimit-bucket"),
+						routeSpacingMs: limit.aboutRoute ? limiter.widen(routeName, waitMs) : undefined,
+					});
 					continue;
 				}
 
@@ -172,7 +221,7 @@ export function createDiscordClient(options: {
 	/** Calls the API and validates the answer. Use `noContent` for 204 endpoints. */
 	function request<Schema extends z.ZodType>(
 		method: string,
-		path: string,
+		{ path, template }: ReturnType<typeof route>,
 		schema: Schema,
 		input: { query?: Query; body?: unknown } = {},
 	): Promise<z.output<Schema>> {
@@ -194,7 +243,7 @@ export function createDiscordClient(options: {
 			body: input.body === undefined ? undefined : JSON.stringify(input.body),
 		};
 
-		return send(url.href, init, async (response) => {
+		return send(`${method} ${template}`, url.href, init, async (response) => {
 			const data: unknown =
 				response.status === 204 ? undefined : await response.json().catch(() => undefined);
 
@@ -219,29 +268,29 @@ export function createDiscordClient(options: {
 		});
 	}
 
-	const messagePath = (channelId: string, messageId: string) =>
-		`/channels/${channelId}/messages/${messageId}`;
+	const messageRoute = (channelId: string, messageId: string) =>
+		route`/channels/${channelId}/messages/${messageId}`;
 
-	const reactionPath = (channelId: string, messageId: string, emoji: string) =>
-		`${messagePath(channelId, messageId)}/reactions/${encodeURIComponent(emoji)}/@me`;
+	const reactionRoute = (channelId: string, messageId: string, emoji: string) =>
+		route`/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}/@me`;
 
 	return {
-		getMe: () => request("GET", "/users/@me", userSchema),
+		getMe: () => request("GET", route`/users/@me`, userSchema),
 
 		/** One page of at most GUILD_PAGE_SIZE guilds, after the given guild id. */
 		listGuilds: (after?: string) =>
-			request("GET", "/users/@me/guilds", z.array(guildSchema), {
+			request("GET", route`/users/@me/guilds`, z.array(guildSchema), {
 				query: { limit: GUILD_PAGE_SIZE, after },
 			}),
 
-		listDmChannels: () => request("GET", "/users/@me/channels", z.array(channelSchema)),
+		listDmChannels: () => request("GET", route`/users/@me/channels`, z.array(channelSchema)),
 
 		/** Includes channels the account cannot read; threads are not listed. */
 		listGuildChannels: (guildId: string) =>
-			request("GET", `/guilds/${guildId}/channels`, z.array(channelSchema)),
+			request("GET", route`/guilds/${guildId}/channels`, z.array(channelSchema)),
 
 		listGuildRoles: (guildId: string) =>
-			request("GET", `/guilds/${guildId}/roles`, z.array(roleSchema)),
+			request("GET", route`/guilds/${guildId}/roles`, z.array(roleSchema)),
 
 		/**
 		 * Newest first. Without a position: the newest messages. `after` returns
@@ -252,13 +301,13 @@ export function createDiscordClient(options: {
 			position: { before?: string; after?: string; around?: string } = {},
 			limit = MESSAGE_PAGE_SIZE,
 		) =>
-			request("GET", `/channels/${channelId}/messages`, z.array(messageSchema), {
+			request("GET", route`/channels/${channelId}/messages`, z.array(messageSchema), {
 				query: { limit, ...position },
 			}),
 
 		/** The only way a user account can list threads. Most recently active first. */
 		searchThreads: (channelId: string, page: { archived: boolean; offset: number }) =>
-			request("GET", `/channels/${channelId}/threads/search`, threadSearchSchema, {
+			request("GET", route`/channels/${channelId}/threads/search`, threadSearchSchema, {
 				query: {
 					archived: page.archived,
 					sort_by: "last_message_time",
@@ -273,7 +322,7 @@ export function createDiscordClient(options: {
 			channelId: string,
 			message: { content: string; nonce: string; replyToMessageId?: string },
 		) =>
-			request("POST", `/channels/${channelId}/messages`, messageSchema, {
+			request("POST", route`/channels/${channelId}/messages`, messageSchema, {
 				body: {
 					content: message.content,
 					nonce: message.nonce,
@@ -285,29 +334,34 @@ export function createDiscordClient(options: {
 			}),
 
 		editMessage: (channelId: string, messageId: string, content: string) =>
-			request("PATCH", messagePath(channelId, messageId), messageSchema, {
+			request("PATCH", messageRoute(channelId, messageId), messageSchema, {
 				body: { content },
 			}),
 
 		deleteMessage: (channelId: string, messageId: string) =>
-			request("DELETE", messagePath(channelId, messageId), noContent),
+			request("DELETE", messageRoute(channelId, messageId), noContent),
 
 		/** `emoji` is a unicode emoji, or `name:id` for a custom one. */
 		addReaction: (channelId: string, messageId: string, emoji: string) =>
-			request("PUT", reactionPath(channelId, messageId, emoji), noContent),
+			request("PUT", reactionRoute(channelId, messageId, emoji), noContent),
 
 		removeReaction: (channelId: string, messageId: string, emoji: string) =>
-			request("DELETE", reactionPath(channelId, messageId, emoji), noContent),
+			request("DELETE", reactionRoute(channelId, messageId, emoji), noContent),
 
 		/** Streams a CDN file to `destination`. Signed URLs need no token, so none is sent. */
 		download: (url: string, destination: string) =>
-			send(url, { headers: { "User-Agent": config.userAgent } }, async (response) => {
-				if (!response.ok) {
-					throw new Error(`Download failed with HTTP ${response.status}`);
-				}
+			send(
+				"GET attachment file",
+				url,
+				{ headers: { "User-Agent": config.userAgent } },
+				async (response) => {
+					if (!response.ok) {
+						throw new Error(`Download failed with HTTP ${response.status}`);
+					}
 
-				await Bun.write(destination, response);
-			}),
+					await Bun.write(destination, response);
+				},
+			),
 	};
 }
 

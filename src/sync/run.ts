@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db";
-import type { OutboxPayload, OutboxResult } from "../db/outbox";
+import type { OutboxResult, SyncScope } from "../db/outbox";
 import { channels, guilds } from "../db/schema";
 import { DiscordApiError, GUILD_PAGE_SIZE } from "../discord/client";
 import {
@@ -29,9 +29,11 @@ import { saveDmChannels, saveGuildChannels, saveGuilds, saveRoles, saveThreads }
  * two requests, and it counts the yields to report how many requests the run
  * took. All progress is written to the database as it happens; a run that is
  * interrupted simply starts over and skips what is already up to date.
+ *
+ * A narrower run can cut in between two steps of a wider one, and may do part
+ * of its work. That is why channels are looked up again right before each
+ * request instead of being trusted from an earlier listing.
  */
-
-export type SyncScope = OutboxPayload<"sync">["scope"];
 
 type SyncTotals = Omit<OutboxResult<"sync">, "requests">;
 
@@ -137,25 +139,42 @@ async function* refreshGuild(ctx: SyncContext, guild: Guild): Steps {
 	}
 }
 
+/**
+ * The channels matching `where`, in `order`, each handed out only if it still
+ * matches when its turn comes: a sync that cut in may have done the work.
+ */
+function* stillMatching(db: Db, where: SQL | undefined, ...order: SQL[]) {
+	const ids = db
+		.select({ id: channels.id })
+		.from(channels)
+		.where(where)
+		.orderBy(...order)
+		.all();
+
+	for (const { id } of ids) {
+		const channel = db
+			.select()
+			.from(channels)
+			.where(and(eq(channels.id, id), where))
+			.get();
+
+		if (channel) yield channel;
+	}
+}
+
 /** Scans every channel in scope whose last thread scan is older than the configured interval. */
 async function* scanStaleThreads(ctx: SyncContext, scope: SQL | undefined): Steps {
 	if (!ctx.config.syncThreads) return;
 	const staleBefore = ctx.clock.now() - ctx.config.threadIntervalMs;
 
-	const parents = ctx.db
-		.select()
-		.from(channels)
-		.where(
-			and(
-				readable,
-				inArray(channels.type, THREAD_PARENT_TYPES),
-				or(isNull(channels.threadsScannedAt), lt(channels.threadsScannedAt, staleBefore)),
-				scope,
-			),
-		)
-		.all();
+	const stale = and(
+		readable,
+		inArray(channels.type, THREAD_PARENT_TYPES),
+		or(isNull(channels.threadsScannedAt), lt(channels.threadsScannedAt, staleBefore)),
+		scope,
+	);
 
-	for (const parent of parents) yield* scanThreads(ctx, parent);
+	for (const parent of stillMatching(ctx.db, stale)) yield* scanThreads(ctx, parent);
 }
 
 /**
@@ -259,24 +278,19 @@ function hasUnchangedThread(db: Db, threads: DiscordChannel[]) {
  * before guild channels.
  */
 async function* headSync(ctx: SyncContext, tally: Tally, scope: SQL | undefined): Steps {
-	const behind = ctx.db
-		.select({ id: channels.id })
-		.from(channels)
-		.where(
-			and(
-				readable,
-				holdsMessages,
-				or(
-					isNull(channels.headSyncedAt),
-					gt(channels.lastMessageId, sql`coalesce(${channels.newestSyncedId}, 0)`),
-				),
-				scope,
-			),
-		)
-		.orderBy(dmsFirst, desc(channels.lastMessageId))
-		.all();
+	const behind = and(
+		readable,
+		holdsMessages,
+		or(
+			isNull(channels.headSyncedAt),
+			gt(channels.lastMessageId, sql`coalesce(${channels.newestSyncedId}, 0)`),
+		),
+		scope,
+	);
 
-	for (const channel of behind) yield* catchUp(ctx, tally, channel.id);
+	for (const channel of stillMatching(ctx.db, behind, dmsFirst, desc(channels.lastMessageId))) {
+		yield* catchUp(ctx, tally, channel.id);
+	}
 }
 
 /** Fetches a channel's history forward, page by page, until nothing newer is left. */

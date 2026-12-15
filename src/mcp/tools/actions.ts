@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { count, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../../db";
-import { cancelOutbox, getOutboxItem, listOutbox, type OutboxPayload } from "../../db/outbox";
+import { cancelOutbox, getOutboxItem, listOutbox, type SyncScope } from "../../db/outbox";
 import { OUTBOX_STATUS, outbox } from "../../db/schema";
 import { unreadableReason } from "../coverage";
 import { fmtCount, lines, nextPage, pageRange } from "../format";
@@ -74,7 +74,7 @@ export function registerActionTools(server: McpServer, deps: Deps) {
 		{
 			title: "Sync with Discord",
 			description:
-				"Fetches new messages from Discord into the archive. Nothing is fetched automatically, so call this before answering questions about recent activity. Scope: one channel (`channel_id`, a request or two, takes seconds), one guild (`guild_id`), or everything when neither is given (also refreshes the guild, channel and DM lists; can take minutes). The daemon makes one request per second. The call waits up to `wait_seconds` and reports the number of new messages; a longer sync continues in the background, and `status` and `list_outbox` show its progress. Asking again for a sync that is already queued joins it instead of queueing another.",
+				"Fetches new messages from Discord into the archive. Nothing is fetched automatically, so call this before answering questions about recent activity. Scope: one channel (`channel_id`, a request or two, takes seconds), one guild (`guild_id`), or everything when neither is given (also refreshes the guild, channel and DM lists; can take minutes). The daemon makes one request per second. The call waits up to `wait_seconds` and reports the number of new messages; a longer sync continues in the background, and `status` and `list_outbox` show its progress. A channel or guild sync does not wait for a wider sync that is already running: it cuts in front, and the wider one resumes afterwards. Asking again for a sync that is already queued joins it instead of queueing another.",
 			inputSchema: z.strictObject({
 				channel_id: idParam("Sync only this channel, DM or thread.").optional(),
 				guild_id: idParam("Sync only the channels of this guild.").optional(),
@@ -108,7 +108,7 @@ export function registerActionTools(server: McpServer, deps: Deps) {
 				}
 			}
 
-			const scope: OutboxPayload<"sync">["scope"] = channel_id
+			const scope: SyncScope = channel_id
 				? { type: "channel", channelId: channel_id }
 				: guild_id
 					? { type: "guild", guildId: guild_id }

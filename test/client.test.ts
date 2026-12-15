@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { createDiscordClient, DiscordApiError } from "../src/discord/client";
+import { createDiscordClient, DiscordApiError, type RateLimitHit } from "../src/discord/client";
 import { type FakeDiscord, startFakeDiscord } from "./fake-discord";
 import { fakeClock, silentLog } from "./harness";
 
 let clock: ReturnType<typeof fakeClock>;
 let fake: FakeDiscord;
-let rateLimits: number[];
+let rateLimits: RateLimitHit[];
 
 beforeEach(() => {
 	clock = fakeClock();
@@ -27,7 +27,7 @@ const createClient = () =>
 		log: silentLog,
 		signal: new AbortController().signal,
 		onResponse: () => {},
-		onRateLimited: (until) => rateLimits.push(until),
+		onRateLimited: (hit) => rateLimits.push(hit),
 	});
 
 const sent = () => fake.requests.map((request) => request.path);
@@ -69,7 +69,7 @@ test("a 429 waits retry_after and retries the same request before anything else"
 	expect(sent()).toEqual(["/users/@me", "/users/@me", "/users/@me/channels"]);
 	// retry_after plus a small pad, then the normal interval.
 	expect(gaps()).toEqual([2750, 1000]);
-	expect(rateLimits).toEqual([started + 2750]);
+	expect(rateLimits).toMatchObject([{ route: "GET /users/@me", until: started + 2750 }]);
 });
 
 test("a 429 without a JSON retry_after falls back to the Retry-After header", async () => {
@@ -82,6 +82,45 @@ test("a 429 without a JSON retry_after falls back to the Retry-After header", as
 	await createClient().getMe();
 
 	expect(gaps()).toEqual([7250]);
+});
+
+test("a route with a stricter limit of its own is slowed down after one 429, and only that route", async () => {
+	const guild = fake.addGuild();
+	const forums = Array.from({ length: 4 }, () => fake.addChannel(guild.id));
+	fake.limitRoute({ method: "GET", path: /\/threads\/search$/, windowMs: 5000 });
+	const client = createClient();
+
+	for (const forum of forums) await client.searchThreads(forum.id, { archived: false, offset: 0 });
+	await client.getMe();
+	await client.getMe();
+
+	// The second search came 4 s too early. From then on searches are 5.25 s
+	// apart (the base second, the 4 s and the pad), in whichever channel.
+	expect(rateLimits).toMatchObject([
+		{
+			route: "GET /channels/:id/threads/search",
+			scope: "user",
+			bucket: expect.stringContaining("fake"),
+			routeSpacingMs: 5250,
+		},
+	]);
+	expect(gaps()).toEqual([1000, 4250, 5250, 5250, 1000, 1000]);
+});
+
+test("a global 429 does not slow its route down", async () => {
+	fake.intercept({
+		path: /^\/users\/@me$/,
+		status: 429,
+		body: { message: "You are being rate limited.", retry_after: 2, global: true },
+		headers: { "X-RateLimit-Scope": "global" },
+	});
+	const client = createClient();
+
+	await client.getMe();
+	await client.getMe();
+
+	expect(rateLimits).toMatchObject([{ scope: "global", routeSpacingMs: undefined }]);
+	expect(gaps()).toEqual([2250, 1000]);
 });
 
 test("an exhausted rate limit bucket holds back the next request", async () => {

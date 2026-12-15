@@ -5,9 +5,9 @@ import {
 	claimNext,
 	completeOutbox,
 	failOutbox,
-	OUTBOX_KINDS,
 	type OutboxItem,
 	requeueInterrupted,
+	type SyncScope,
 } from "../db/outbox";
 import { syncState } from "../db/schema";
 import { createDiscordClient, DiscordApiError } from "../discord/client";
@@ -16,7 +16,7 @@ import type { Logger } from "../lib/logger";
 import { executeAction } from "./actions";
 import type { SyncContext } from "./context";
 import { fetchHistoryPage, nextBackfillChannel } from "./history";
-import { type SyncScope, syncRun } from "./run";
+import { syncRun } from "./run";
 import { applySyncConfig } from "./store";
 
 /** How often the outbox is checked when there is nothing to do. Local only: no request is sent. */
@@ -26,7 +26,19 @@ const HEARTBEAT_MS = 10_000;
 /** How long a channel is left alone after its backfill failed unexpectedly. */
 const BACKFILL_RETRY_MS = 60 * 60_000;
 
-const ACTION_KINDS = OUTBOX_KINDS.filter((kind) => kind !== "sync");
+/**
+ * Which queued syncs may interrupt a run of each scope: only narrower ones. A
+ * channel or guild an agent asks for is then fresh within seconds instead of
+ * after a full sync, while syncs of the same width still run in the order they
+ * were queued.
+ */
+const INTERRUPTED_BY: Record<SyncScope["type"], readonly SyncScope["type"][]> = {
+	all: ["guild", "channel"],
+	guild: ["channel"],
+	channel: [],
+};
+
+const ANY_SCOPE: readonly SyncScope["type"][] = ["all", ...INTERRUPTED_BY.all];
 
 const TOKEN_REJECTED =
 	"Discord rejected the token (401). Set a valid DISCORD_TOKEN and restart discord-sync.";
@@ -47,9 +59,11 @@ type ActiveRun = {
  * Each step sends at most one request (a download with an expired URL sends
  * two) and then returns, so the next step can pick more urgent work:
  *
- *   1. a queued action other than `sync`
- *   2. the next request of the sync run in progress
- *   3. a queued `sync`, or the initial sync on the very first start
+ *   1. a queued action other than `sync`, or a queued `sync` when no run is in
+ *      progress or its scope is narrower than the run's. Starting a sync sends
+ *      nothing: the run in progress is paused and resumes when the new one ends.
+ *   2. the next request of the innermost sync run
+ *   3. the initial sync, on the very first start
  *   4. one page of backfill
  *
  * When none of those exist the daemon is idle and sends nothing at all. New
@@ -72,7 +86,8 @@ export async function startDaemon(options: {
 	const { config, db, log, signal, clock = systemClock } = options;
 
 	let fatal = false;
-	let activeRun: ActiveRun | undefined;
+	/** The run in progress is last; the ones before it are paused until it ends. */
+	const runs: ActiveRun[] = [];
 	let initialSyncConsidered = false;
 	/** Channel id to the time its backfill may be tried again. */
 	const parked = new Map<string, number>();
@@ -90,8 +105,8 @@ export async function startDaemon(options: {
 					rateLimitedUntil: null,
 				})
 				.run(),
-		onRateLimited: (until) => {
-			log.warn("rate limited by Discord", { waitMs: until - clock.now() });
+		onRateLimited: ({ until, ...hit }) => {
+			log.warn("rate limited by Discord", { ...hit, waitMs: until - clock.now() });
 			db.update(syncState)
 				.set({
 					rateLimitCount: sql`${syncState.rateLimitCount} + 1`,
@@ -165,10 +180,11 @@ export async function startDaemon(options: {
 	}
 
 	function startRun(scope: SyncScope, item?: ActiveRun["item"]) {
-		log.info("sync started", { sync: scope });
-		activeRun = { item, scope, steps: syncRun(ctx, scope), requests: 0 };
+		log.info("sync started", { sync: scope, pauses: runs.at(-1)?.scope });
+		runs.push({ item, scope, steps: syncRun(ctx, scope), requests: 0 });
 	}
 
+	/** Takes one step of the innermost run and retires it when it ends or fails. */
 	function advanceRun(run: ActiveRun) {
 		return attempt(
 			"sync",
@@ -181,7 +197,7 @@ export async function startDaemon(options: {
 					return;
 				}
 
-				activeRun = undefined;
+				runs.pop();
 				const result = { requests: run.requests, ...next.value };
 
 				if (run.scope.type === "all") {
@@ -192,7 +208,7 @@ export async function startDaemon(options: {
 				log.info("sync finished", { sync: run.scope, ...result });
 			},
 			(message) => {
-				activeRun = undefined;
+				runs.pop();
 
 				if (run.item) failOutbox(db, run.item.id, message);
 			},
@@ -225,9 +241,11 @@ export async function startDaemon(options: {
 	async function step(): Promise<boolean> {
 		if (fatal) return false;
 
-		// While a run is in progress only actions are claimed, so they cut in
-		// front of it. Claiming a `sync` sends nothing: it just becomes the run.
-		const item = claimNext(db, activeRun ? ACTION_KINDS : OUTBOX_KINDS);
+		const current = runs.at(-1);
+
+		const item = claimNext(db, {
+			syncScopes: current ? INTERRUPTED_BY[current.scope.type] : ANY_SCOPE,
+		});
 
 		if (item?.kind === "sync") {
 			startRun(item.payload.scope, item);
@@ -245,8 +263,8 @@ export async function startDaemon(options: {
 			return true;
 		}
 
-		if (activeRun) {
-			await advanceRun(activeRun);
+		if (current) {
+			await advanceRun(current);
 
 			return true;
 		}

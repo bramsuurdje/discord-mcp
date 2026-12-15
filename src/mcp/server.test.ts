@@ -84,11 +84,11 @@ test("a client can discover the tools, read the archive and queue a message", as
 		reply_to_message_id: hello,
 	});
 
-	let claimed = claimNext(archive.db, ["send_message"]);
+	let claimed = claimNext(archive.db, { syncScopes: [] });
 
 	while (!claimed) {
 		await Bun.sleep(10);
-		claimed = claimNext(archive.db, ["send_message"]);
+		claimed = claimNext(archive.db, { syncScopes: [] });
 	}
 
 	expect(claimed).toMatchObject({

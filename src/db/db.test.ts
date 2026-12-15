@@ -71,9 +71,9 @@ test("outbox items are claimed in order, once, and carry typed results", () => {
 		content: "hi",
 	});
 
-	const claimed = claimNext(db, ["send_message"]);
+	const claimed = claimNext(db, { syncScopes: [] });
 	expect(claimed?.id).toBe(sendId);
-	expect(claimNext(db, ["send_message"])).toBeUndefined();
+	expect(claimNext(db, { syncScopes: [] })).toBeUndefined();
 	expect(cancelOutbox(db, sendId)).toBe(false);
 	expect(cancelOutbox(db, syncId)).toBe(true);
 

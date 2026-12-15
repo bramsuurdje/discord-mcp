@@ -54,6 +54,15 @@ export type RecordedRequest = {
 	body: unknown;
 };
 
+/** At most one matching request per `windowMs`, across all channels, like a per-user route limit. */
+type RouteLimit = {
+	method: string;
+	path: RegExp;
+	windowMs: number;
+	/** When the last request that was let through arrived. */
+	acceptedAt?: number;
+};
+
 type Intercept = {
 	method?: string;
 	path: RegExp;
@@ -114,6 +123,7 @@ export function startFakeDiscord(options: { now?: () => number; latencyMs?: numb
 	const files = new Map<string, string>();
 	const requests: RecordedRequest[] = [];
 	const intercepts: Intercept[] = [];
+	const routeLimits: RouteLimit[] = [];
 
 	const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: handle });
 	const origin = `http://127.0.0.1:${server.port}`;
@@ -469,6 +479,41 @@ export function startFakeDiscord(options: { now?: () => number; latencyMs?: numb
 			: new Response(data);
 	}
 
+	/**
+	 * A 429 the way Discord sends one for a route limit, when the request comes
+	 * too soon. Nothing announces the limit beforehand: there are no
+	 * `X-RateLimit-Remaining` headers on the responses before it.
+	 */
+	function rateLimited(request: RecordedRequest) {
+		const limit = routeLimits.find(
+			(candidate) => candidate.method === request.method && candidate.path.test(request.path),
+		);
+
+		if (!limit) return undefined;
+		const retryAfterMs = (limit.acceptedAt ?? Number.NEGATIVE_INFINITY) + limit.windowMs - now();
+
+		if (retryAfterMs <= 0) {
+			limit.acceptedAt = now();
+
+			return undefined;
+		}
+
+		return Response.json(
+			{
+				message: "You are being rate limited.",
+				retry_after: retryAfterMs / 1000,
+				global: false,
+			},
+			{
+				status: 429,
+				headers: {
+					"X-RateLimit-Scope": "user",
+					"X-RateLimit-Bucket": `fake-${limit.path.source}`,
+				},
+			},
+		);
+	}
+
 	function respond(request: RecordedRequest, isApi: boolean) {
 		const intercept = intercepts.find(
 			(candidate) =>
@@ -492,6 +537,10 @@ export function startFakeDiscord(options: { now?: () => number; latencyMs?: numb
 		if (!tokenValid || request.authorization !== TOKEN) {
 			return error(401, "401: Unauthorized", 0);
 		}
+
+		const refusal = rateLimited(request);
+
+		if (refusal) return refusal;
 
 		for (const [method, pattern, handler] of routes) {
 			const match = method === request.method && pattern.exec(request.path);
@@ -558,6 +607,10 @@ export function startFakeDiscord(options: { now?: () => number; latencyMs?: numb
 		/** Answers the next matching request(s) with a canned response instead of the real one. */
 		intercept: (intercept: Intercept) => {
 			intercepts.push(intercept);
+		},
+		/** From now on, lets through one request matching `path` per `windowMs` and answers the rest with a 429. */
+		limitRoute: (limit: Pick<RouteLimit, "method" | "path" | "windowMs">) => {
+			routeLimits.push({ ...limit });
 		},
 		/** Every API request answers 401 until `restoreToken()`. */
 		revokeToken: () => {

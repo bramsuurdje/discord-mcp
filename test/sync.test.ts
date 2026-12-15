@@ -285,6 +285,29 @@ test("a repeated thread scan waits for the interval and stops at the first uncha
 	expect(storedIds(created.id)).toHaveLength(1);
 });
 
+test("a thread scan that Discord limits more tightly than the base pace costs one 429, not one per request", async () => {
+	const guild = h.fake.addGuild();
+
+	const forums = Array.from({ length: 4 }, () =>
+		h.fake.addChannel(guild.id, { type: CHANNEL_TYPE.forum }),
+	);
+
+	const threads = forums.map((forum) => h.fake.addThread(forum.id));
+
+	for (const thread of threads) h.fake.addMessage(thread.id);
+	h.fake.limitRoute({ method: "GET", path: /\/threads\/search$/, windowMs: 5000 });
+
+	await (await h.start()).drain();
+
+	const searches = h.fake.requests.filter((request) => request.path.endsWith("/threads/search"));
+
+	// Two lists per forum, plus the one request that came too early.
+	expect(searches).toHaveLength(9);
+	expect(h.db.select().from(syncState).get()?.rateLimitCount).toBe(1);
+
+	for (const thread of threads) expect(storedIds(thread.id)).toHaveLength(1);
+});
+
 test("excluded guilds, channels, categories and DMs are listed but never fetched", async () => {
 	const skippedGuild = h.fake.addGuild();
 	const inSkippedGuild = h.fake.addChannel(skippedGuild.id);
@@ -445,6 +468,52 @@ test("a channel sync forces a fetch and re-checks a channel that was inaccessibl
 		status: "failed",
 		error: expect.stringContaining("not in the archive"),
 	});
+});
+
+test("a channel sync cuts in front of a running full sync, which resumes and skips what was done", async () => {
+	const guild = h.fake.addGuild();
+	const [first, second, third] = [1, 2, 3].map(() => h.fake.addChannel(guild.id));
+
+	if (!first || !second || !third) throw new Error("unreachable");
+
+	for (const channel of [first, second, third]) h.fake.addMessage(channel.id);
+	const daemon = await h.start();
+
+	// The initial sync is under way: it has fetched the most recent channel and
+	// has the other two lined up.
+	while (storedIds(third.id).length === 0) await daemon.step();
+	const mark = h.fake.requests.length;
+	const full = enqueue(h.db, "sync", { scope: { type: "all" } });
+	const scoped = enqueue(h.db, "sync", { scope: { type: "channel", channelId: first.id } });
+
+	while (getOutboxItem(h.db, scoped)?.status !== "done") await daemon.step();
+
+	// Queued last and done first, before the initial sync sends anything else.
+	expect(getOutboxItem(h.db, scoped)?.result).toMatchObject({ requests: 3, newMessages: 1 });
+	expect(sentSince(mark)).toEqual([
+		`GET /channels/${first.id}/messages`,
+		`GET /channels/${first.id}/threads/search`,
+		`GET /channels/${first.id}/threads/search`,
+	]);
+	expect(getOutboxItem(h.db, full)?.status).toBe("pending");
+
+	await daemon.drain();
+
+	const requestsFor = (channelId: string) =>
+		sentSince(mark).filter((request) => request.includes(channelId));
+
+	// The initial sync carried on with the other channels and left this one alone.
+	expect(requestsFor(first.id)).toHaveLength(3);
+	expect(requestsFor(second.id)).toHaveLength(3);
+	expect(storedIds(third.id)).toHaveLength(1);
+	expect(h.db.select().from(syncState).get()?.discoveredAt).not.toBeNull();
+	// A full sync is no narrower than the one that was running, so it waited its turn.
+	expect(getOutboxItem(h.db, full)).toMatchObject({ status: "done", result: { newMessages: 0 } });
+	expect(sentSince(mark).slice(-3)).toEqual([
+		"GET /users/@me/guilds",
+		"GET /users/@me/channels",
+		`GET /guilds/${guild.id}/channels`,
+	]);
 });
 
 test("a guild sync refreshes only that guild", async () => {

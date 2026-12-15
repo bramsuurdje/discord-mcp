@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "./index";
 import { OUTBOX_STATUS, outbox } from "./schema";
@@ -73,6 +73,8 @@ export type OutboxPayload<K extends OutboxKind> = z.output<(typeof OUTBOX_ACTION
 export type OutboxResult<K extends OutboxKind> = z.output<(typeof OUTBOX_ACTIONS)[K]["result"]>;
 
 export type OutboxStatus = (typeof OUTBOX_STATUS)[number];
+
+export type SyncScope = OutboxPayload<"sync">["scope"];
 
 function itemSchema<K extends OutboxKind>(kind: K) {
 	// Read through an annotated Pick: plain `OUTBOX_ACTIONS[kind].payload` is
@@ -195,13 +197,26 @@ export function cancelOutbox(db: Db, itemId: number): boolean {
 
 // --- daemon side ---
 
-/** Marks the oldest pending item of the given kinds as processing and returns it. */
-export function claimNext(db: Db, kinds: readonly OutboxKind[]): OutboxItem | undefined {
+/**
+ * Marks the oldest pending item as processing and returns it. A `sync` is only
+ * taken when its scope type is in `syncScopes`; every other kind always is.
+ */
+export function claimNext(
+	db: Db,
+	options: { syncScopes: readonly SyncScope["type"][] },
+): OutboxItem | undefined {
+	const scopeType = sql<string>`${outbox.payload} ->> '$.scope.type'`;
+
 	return db.transaction((tx) => {
 		const next = tx
 			.select({ id: outbox.id })
 			.from(outbox)
-			.where(and(eq(outbox.status, "pending"), inArray(outbox.kind, [...kinds])))
+			.where(
+				and(
+					eq(outbox.status, "pending"),
+					or(ne(outbox.kind, "sync"), inArray(scopeType, [...options.syncScopes])),
+				),
+			)
 			.orderBy(asc(outbox.id))
 			.limit(1)
 			.get();

@@ -51,11 +51,11 @@ test("get_attachment downloads a file through the outbox and returns it by type"
 		arguments: { attachment_id: image.id },
 	});
 
-	let download = claimNext(archive.db, ["download_attachment"]);
+	let download = claimNext(archive.db, { syncScopes: [] });
 
 	while (!download) {
 		await Bun.sleep(10);
-		download = claimNext(archive.db, ["download_attachment"]);
+		download = claimNext(archive.db, { syncScopes: [] });
 	}
 
 	if (download.kind !== "download_attachment") throw new Error("unreachable");

@@ -13,7 +13,7 @@ test("requests start at least one interval apart and never overlap", async () =>
 
 	await Promise.all(
 		Array.from({ length: 5 }, () =>
-			limiter.run(async (slot) => {
+			limiter.run("a", async (slot) => {
 				await slot();
 				starts.push(clock.now());
 				running += 1;
@@ -33,11 +33,11 @@ test("the interval counts from when the previous request started, not when it fi
 	const limiter = createLimiter({ intervalMs: 1000, clock });
 	const started = clock.now();
 
-	await limiter.run(async (slot) => {
+	await limiter.run("a", async (slot) => {
 		await slot();
 		clock.advance(2500);
 	});
-	await limiter.run((slot) => slot());
+	await limiter.run("a", (slot) => slot());
 
 	expect(clock.now() - started).toBe(2500);
 });
@@ -51,14 +51,14 @@ test("a retry keeps the gate: it is paced, and nothing else runs before it", asy
 	const attempt = (name: string) => attempts.push([name, clock.now() - started]);
 
 	await Promise.all([
-		limiter.run(async (slot) => {
+		limiter.run("a", async (slot) => {
 			await slot();
 			attempt("first");
 			limiter.pauseUntil(clock.now() + 5000);
 			await slot();
 			attempt("first, retried");
 		}),
-		limiter.run(async (slot) => {
+		limiter.run("a", async (slot) => {
 			await slot();
 			attempt("second");
 		}),
@@ -74,11 +74,11 @@ test("a retry keeps the gate: it is paced, and nothing else runs before it", asy
 test("a failed request does not block the ones queued behind it", async () => {
 	const limiter = createLimiter({ intervalMs: 1000, clock: fakeClock() });
 
-	const failed = limiter.run(async () => {
+	const failed = limiter.run("a", async () => {
 		throw new Error("boom");
 	});
 
-	const next = limiter.run(async () => "ok");
+	const next = limiter.run("a", async () => "ok");
 
 	await expect(failed).rejects.toThrow("boom");
 	expect(await next).toBe("ok");

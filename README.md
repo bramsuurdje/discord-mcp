@@ -18,12 +18,14 @@ On its first start the daemon runs one full sync: it lists the account's servers
 
 After the initial sync nothing is fetched automatically. The database catches up with Discord only when an agent calls the `sync` tool, for the whole account, one server, or one channel. When there is nothing queued and nothing left to backfill, the daemon sends no requests at all.
 
-Writes go through an outbox. `send_message`, `edit_message`, `delete_message`, `react`, `sync` and attachment downloads each insert a row into the `outbox` table. The daemon executes rows in order and writes back the result or Discord's error. The MCP tool waits a few seconds for that result, so an agent normally sees the real outcome. A queued action goes ahead of backfill and of a running sync.
+Writes go through an outbox. `send_message`, `edit_message`, `delete_message`, `react`, `sync` and attachment downloads each insert a row into the `outbox` table. The daemon executes rows in order and writes back the result or Discord's error. The MCP tool waits a few seconds for that result, so an agent normally sees the real outcome. A queued action goes ahead of backfill and of a running sync. A queued sync does too when it is narrower than the one running: a channel sync cuts in front of a server or full sync, and a server sync in front of a full one. The wider sync pauses, resumes afterwards, and skips whatever the narrower one already fetched. Syncs of the same width run in the order they were queued.
 
 ### Staying friendly to the Discord API
 
 - One serial queue carries every request, including attachment downloads. A request starts only when the previous one has finished and at least `DISCORD_REQUEST_INTERVAL_MS` has passed since it started. The interval cannot be configured below 1000 ms.
 - On a 429 the daemon waits for the `retry_after` Discord gives (plus a small margin) and then retries the same request. Nothing else is sent while it waits.
+- A 429 also slows its route down for good. Some routes (thread search, for one) allow less than one request per second and do not announce it in headers. Each 429 adds the wait Discord asked for to the spacing between requests to that route, in every channel, so the route settles at a pace Discord accepts instead of being refused every other request. Other routes keep the normal pace. The learned spacing is kept in memory: after a restart each such route costs one 429 to learn again.
+- Every 429 is logged with its route (method and path template), `X-RateLimit-Scope`, `X-RateLimit-Bucket`, the wait, and the spacing the route is held to from then on.
 - When a response reports an exhausted rate-limit bucket, the next request waits for the bucket to reset.
 - Server errors and network failures are retried with exponential backoff, up to five attempts.
 - A 403 or 404 on a channel marks it unreadable and it is not requested again. Server channel lists include channels the account cannot open, so this is how they are found: one refused request each.
