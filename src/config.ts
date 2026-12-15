@@ -1,0 +1,125 @@
+import { join } from "node:path";
+import { z } from "zod";
+
+/**
+ * All configuration comes from environment variables. Each process loads only
+ * the config it needs: the MCP server never sees the Discord token.
+ */
+
+const idList = z
+	.string()
+	.default("")
+	.transform((value) =>
+		value
+			.split(",")
+			.map((id) => id.trim())
+			.filter(Boolean),
+	)
+	.pipe(
+		z.array(
+			z
+				.string()
+				.regex(/^\d+$/, "expected a comma-separated list of Discord ids"),
+		),
+	);
+
+const flag = z.enum(["true", "false"]).transform((value) => value === "true");
+
+const seconds = (fallback: number, min: number) =>
+	z.coerce
+		.number()
+		.int()
+		.min(min)
+		.default(fallback)
+		.transform((value) => value * 1000);
+
+const baseSchema = z.object({
+	DATA_DIR: z.string().min(1).default("./data"),
+	LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
+});
+
+const syncSchema = baseSchema.extend({
+	DISCORD_TOKEN: z.string().min(1, "DISCORD_TOKEN is required"),
+	DISCORD_API_BASE: z.url().default("https://discord.com/api/v10"),
+	DISCORD_USER_AGENT: z.string().min(1).default("discord-mcp/0.1"),
+	/** Minimum gap between two requests to Discord. Cannot go below 1 request per second. */
+	DISCORD_REQUEST_INTERVAL_MS: z.coerce.number().int().min(1000).default(1000),
+	SYNC_THREADS: flag.default(true),
+	/** A full sync re-scans a channel for threads only when its last scan is older than this. */
+	SYNC_THREAD_INTERVAL_SECONDS: seconds(21600, 300),
+	SYNC_DMS: flag.default(true),
+	/** When set, only these guilds are synced. */
+	SYNC_INCLUDE_GUILDS: idList,
+	SYNC_EXCLUDE_GUILDS: idList,
+	SYNC_EXCLUDE_CHANNELS: idList,
+});
+
+const mcpSchema = baseSchema
+	.extend({
+		MCP_TRANSPORT: z.enum(["stdio", "http"]).default("stdio"),
+		MCP_HOST: z.string().min(1).default("0.0.0.0"),
+		MCP_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+		/** Bearer token clients must send in HTTP mode. */
+		MCP_AUTH_TOKEN: z.string().min(16).optional(),
+	})
+	.refine(
+		(env) => env.MCP_TRANSPORT === "stdio" || env.MCP_AUTH_TOKEN !== undefined,
+		{
+			path: ["MCP_AUTH_TOKEN"],
+			message:
+				"MCP_AUTH_TOKEN (16+ characters) is required when MCP_TRANSPORT=http",
+		},
+	);
+
+/** Filesystem layout under DATA_DIR, shared by both processes. */
+function paths(dataDir: string) {
+	return {
+		dataDir,
+		dbPath: join(dataDir, "discord.db"),
+		attachmentsDir: join(dataDir, "attachments"),
+	};
+}
+
+function parse<Schema extends z.ZodType>(
+	schema: Schema,
+	env: NodeJS.ProcessEnv,
+): z.output<Schema> {
+	const result = schema.safeParse(env);
+	if (!result.success) {
+		throw new Error(`Invalid configuration:\n${z.prettifyError(result.error)}`);
+	}
+	return result.data;
+}
+
+export function loadSyncConfig(env: NodeJS.ProcessEnv = process.env) {
+	const parsed = parse(syncSchema, env);
+	return {
+		...paths(parsed.DATA_DIR),
+		logLevel: parsed.LOG_LEVEL,
+		token: parsed.DISCORD_TOKEN,
+		apiBase: parsed.DISCORD_API_BASE,
+		userAgent: parsed.DISCORD_USER_AGENT,
+		requestIntervalMs: parsed.DISCORD_REQUEST_INTERVAL_MS,
+		syncThreads: parsed.SYNC_THREADS,
+		threadIntervalMs: parsed.SYNC_THREAD_INTERVAL_SECONDS,
+		syncDms: parsed.SYNC_DMS,
+		includeGuilds: parsed.SYNC_INCLUDE_GUILDS,
+		excludeGuilds: parsed.SYNC_EXCLUDE_GUILDS,
+		excludeChannels: parsed.SYNC_EXCLUDE_CHANNELS,
+	};
+}
+
+export function loadMcpConfig(env: NodeJS.ProcessEnv = process.env) {
+	const parsed = parse(mcpSchema, env);
+	return {
+		...paths(parsed.DATA_DIR),
+		logLevel: parsed.LOG_LEVEL,
+		transport: parsed.MCP_TRANSPORT,
+		host: parsed.MCP_HOST,
+		port: parsed.MCP_PORT,
+		authToken: parsed.MCP_AUTH_TOKEN,
+	};
+}
+
+export type SyncConfig = ReturnType<typeof loadSyncConfig>;
+export type McpConfig = ReturnType<typeof loadMcpConfig>;
