@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSyncConfig } from "../src/config";
 import { openDb } from "../src/db";
-import { connect } from "../src/mcp/test-fixture";
+import { connect, type ToolArgs } from "../src/mcp/test-fixture";
 import { startDaemon } from "../src/sync/daemon";
 import { startFakeDiscord } from "./fake-discord";
 import { silentLog } from "./harness";
@@ -81,7 +81,7 @@ afterAll(async () => {
 });
 
 /** Polls a tool until its output matches: the initial sync runs in the background. */
-async function eventually(tool: string, args: Record<string, unknown>, pattern: RegExp) {
+async function eventually(tool: string, args: ToolArgs, pattern: RegExp) {
 	for (let attempt = 0; attempt < 100; attempt += 1) {
 		const result = await call(tool, args);
 

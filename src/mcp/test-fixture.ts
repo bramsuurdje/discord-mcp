@@ -175,6 +175,9 @@ export function createArchive({ dbPath = ":memory:", dataDir = "/nonexistent" } 
 
 export type Archive = ReturnType<typeof createArchive>;
 
+/** Tool arguments as tests pass them. */
+export type ToolArgs = Record<string, string | number | boolean>;
+
 /** Connects an MCP client to a server over `deps`, through the SDK's in-memory transport. */
 export async function connect(deps: Deps) {
 	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -186,7 +189,7 @@ export async function connect(deps: Deps) {
 	return {
 		client,
 		/** Calls a tool and returns its text and whether it was an error. */
-		async call(name: string, args: Record<string, unknown> = {}) {
+		async call(name: string, args: ToolArgs = {}) {
 			const result = await client.callTool({ name, arguments: args });
 
 			const text = Array.isArray(result.content)

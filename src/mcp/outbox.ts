@@ -54,8 +54,10 @@ export function submit<K extends OutboxKind>(
 	return follow(deps, enqueue(deps.db, kind, payload), waitMs);
 }
 
+type Target = { channelId?: string; guildId?: string };
+
 /** The guild and channel an item is about, for naming them. */
-function target(item: OutboxItem): { channelId?: string; guildId?: string } {
+function target(item: OutboxItem): Target {
 	switch (item.kind) {
 		case "sync": {
 			const { scope } = item.payload;

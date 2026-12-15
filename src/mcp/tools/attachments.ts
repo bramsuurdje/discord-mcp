@@ -11,7 +11,7 @@ import { loadUsers, underChannelHeaders, userName } from "../names";
 import { outcome, submit } from "../outbox";
 import { idParam, limitParam, offsetParam, timeParam, userParam } from "../params";
 import { parseTimePoint, sentAfter, sentAt, sentBefore } from "../time";
-import { type Deps, queues, READ_ONLY, tool } from "../tool";
+import { contentTool, type Deps, queues, READ_ONLY, text, tool } from "../tool";
 
 /** How long get_attachment waits for the daemon to download a file. */
 const DOWNLOAD_WAIT_MS = 30_000;
@@ -139,7 +139,7 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 			}),
 			annotations: queues({ destructive: false, idempotent: true }),
 		},
-		tool(deps, async ({ attachment_id }) => {
+		contentTool(deps, async ({ attachment_id }) => {
 			const known = requireAttachment(db, attachment_id);
 			const knownPath = localFile(known);
 
@@ -151,7 +151,7 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 					DOWNLOAD_WAIT_MS,
 				);
 
-				if (item.status !== "done") return outcome(deps, item);
+				if (item.status !== "done") return text(outcome(deps, item));
 			}
 
 			const attachment = requireAttachment(db, attachment_id);
@@ -184,20 +184,24 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 			}
 
 			if (type.startsWith("text/") || TEXT_TYPES.includes(type)) {
-				return lines(
-					summary,
-					file.size > MAX_TEXT_BYTES &&
-						`Showing the first ${fmtCount(MAX_TEXT_BYTES)} of ${fmtCount(file.size)} bytes.`,
-					"",
-					await file.slice(0, MAX_TEXT_BYTES).text(),
+				return text(
+					lines(
+						summary,
+						file.size > MAX_TEXT_BYTES &&
+							`Showing the first ${fmtCount(MAX_TEXT_BYTES)} of ${fmtCount(file.size)} bytes.`,
+						"",
+						await file.slice(0, MAX_TEXT_BYTES).text(),
+					),
 				);
 			}
 
-			return lines(
-				summary,
-				IMAGE_TYPES.includes(type)
-					? `The image is larger than ${fmtBytes(MAX_IMAGE_BYTES)} and is not shown inline. Open it from the path above.`
-					: "This file type is not shown inline. Open it from the path above.",
+			return text(
+				lines(
+					summary,
+					IMAGE_TYPES.includes(type)
+						? `The image is larger than ${fmtBytes(MAX_IMAGE_BYTES)} and is not shown inline. Open it from the path above.`
+						: "This file type is not shown inline. Open it from the path above.",
+				),
 			);
 		}),
 	);

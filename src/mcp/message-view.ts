@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Db } from "../db";
 import { attachments, messages, reactions } from "../db/schema";
 import { snowflakeToMs } from "../lib/snowflake";
-import { fields, fmtBytes, fmtClock, fmtDay, lines, oneLine } from "./format";
+import { fields, fmtBytes, fmtClock, fmtDay, isPresent, lines, oneLine } from "./format";
 import { loadMarkupRenderer, type MarkupRenderer } from "./markup";
 import { type Channel, loadUsers, type User, userName } from "./names";
 
@@ -127,17 +127,18 @@ export type MessageDetails = ReturnType<typeof loadMessageDetails>;
 /** Message types written by a person. Every other type is a system message. */
 const USER_MESSAGE_TYPES = [0, 19, 20, 21, 23];
 
-const SYSTEM_MESSAGES: Record<number, string> = {
-	1: "added someone to the group",
-	2: "removed someone from the group",
-	3: "started a call",
-	4: "renamed the channel",
-	5: "changed the channel icon",
-	6: "pinned a message",
-	7: "joined the server",
-	8: "boosted the server",
-	18: "started a thread",
-};
+/** What a system message says, by Discord message type. */
+const SYSTEM_MESSAGES = new Map([
+	[1, "added someone to the group"],
+	[2, "removed someone from the group"],
+	[3, "started a call"],
+	[4, "renamed the channel"],
+	[5, "changed the channel icon"],
+	[6, "pinned a message"],
+	[7, "joined the server"],
+	[8, "boosted the server"],
+	[18, "started a thread"],
+]);
 
 /** `alice (bot, edited, pinned)` */
 function messageAuthor(message: Message, authors: Map<string, User>) {
@@ -157,7 +158,7 @@ function messageAuthor(message: Message, authors: Map<string, User>) {
 export function messageBody(message: Message, render: MarkupRenderer) {
 	const system = USER_MESSAGE_TYPES.includes(message.type)
 		? undefined
-		: `(${SYSTEM_MESSAGES[message.type] ?? `system message type ${message.type}`})`;
+		: `(${SYSTEM_MESSAGES.get(message.type) ?? `system message type ${message.type}`})`;
 
 	return [system, render(message.content)].filter(Boolean).join(" ");
 }
@@ -261,7 +262,7 @@ export function messageDetailLines(message: Message, details: MessageDetails, fu
 		extra.poll &&
 			`[poll] ${fields(extra.poll.question.text, ...extra.poll.answers.map((answer) => answer.poll_media.text))}`,
 		reacted.length > 0 && `[reactions] ${describeReactions(reacted, full)}`,
-	].filter((line) => typeof line === "string");
+	].filter(isPresent);
 }
 
 const indent = (text: string) => text.replaceAll("\n", "\n  ");

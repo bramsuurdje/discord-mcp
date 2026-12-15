@@ -10,7 +10,7 @@ import {
 	requeueInterrupted,
 } from "../db/outbox";
 import { syncState } from "../db/schema";
-import { createDiscordClient, isTokenRejected } from "../discord/client";
+import { createDiscordClient, DiscordApiError } from "../discord/client";
 import { type Clock, systemClock } from "../discord/limiter";
 import type { Logger } from "../lib/logger";
 import { executeAction } from "./actions";
@@ -146,7 +146,7 @@ export async function startDaemon(options: {
 	 */
 	async function attempt(
 		what: string,
-		work: () => Promise<unknown>,
+		work: () => Promise<void>,
 		onFailure: (message: string) => void,
 	) {
 		try {
@@ -160,7 +160,7 @@ export async function startDaemon(options: {
 				.set({ lastError: `${what}: ${message}`, lastErrorAt: clock.now() })
 				.run();
 
-			if (isTokenRejected(error)) halt(TOKEN_REJECTED);
+			if (error instanceof DiscordApiError && error.tokenRejected) halt(TOKEN_REJECTED);
 		}
 	}
 
@@ -212,7 +212,9 @@ export async function startDaemon(options: {
 		if (!channel) return false;
 		await attempt(
 			`backfill of channel ${channel.id}`,
-			() => fetchHistoryPage(ctx, channel, "backfill"),
+			async () => {
+				await fetchHistoryPage(ctx, channel, "backfill");
+			},
 			() => parked.set(channel.id, clock.now() + BACKFILL_RETRY_MS),
 		);
 
@@ -294,7 +296,7 @@ export async function startDaemon(options: {
 	try {
 		await identify();
 	} catch (error) {
-		if (!isTokenRejected(error)) {
+		if (!(error instanceof DiscordApiError && error.tokenRejected)) {
 			clearInterval(heartbeat);
 			throw error;
 		}

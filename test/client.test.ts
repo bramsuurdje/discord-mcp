@@ -115,12 +115,10 @@ test("server errors are retried with exponential backoff", async () => {
 test("a persistent server error is surfaced after a handful of attempts", async () => {
 	fake.intercept({ path: /^\/users\/@me$/, status: 503, times: 99 });
 
-	const failure = await createClient()
-		.getMe()
-		.catch((error: unknown) => error);
+	const failure = createClient().getMe();
 
-	expect(failure).toBeInstanceOf(DiscordApiError);
-	expect(failure).toMatchObject({ status: 503 });
+	await expect(failure).rejects.toBeInstanceOf(DiscordApiError);
+	await expect(failure).rejects.toMatchObject({ status: 503 });
 	expect(gaps()).toEqual([1000, 2000, 4000, 8000]);
 });
 
@@ -128,11 +126,7 @@ test("a 4xx is not retried and carries Discord's message", async () => {
 	const guild = fake.addGuild();
 	const channel = fake.addChannel(guild.id, { readable: false });
 
-	const failure = await createClient()
-		.listMessages(channel.id)
-		.catch((error: unknown) => error);
-
-	expect(failure).toMatchObject({
+	await expect(createClient().listMessages(channel.id)).rejects.toMatchObject({
 		status: 403,
 		code: 50001,
 		message: "Discord API error 403: Missing Access",

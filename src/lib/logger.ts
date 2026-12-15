@@ -7,7 +7,17 @@ const LEVELS = ["debug", "info", "warn", "error"] as const;
 
 export type LogLevel = (typeof LEVELS)[number];
 
-type Fields = Record<string, unknown>;
+/** Anything that survives JSON.stringify unchanged, which is what a log line is. */
+type LogValue =
+	| string
+	| number
+	| boolean
+	| null
+	| undefined
+	| LogValue[]
+	| { [key: string]: LogValue };
+
+type Fields = Record<string, LogValue>;
 
 export type Logger = Record<LogLevel, (message: string, fields?: Fields) => void>;
 

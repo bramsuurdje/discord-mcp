@@ -60,13 +60,17 @@ export const truncate = (text: string, max: number) =>
 export const oneLine = (text: string, max: number) =>
 	truncate(text.replace(/\s+/g, " ").trim(), max);
 
-/** Joins the parts of a line that are present. */
-export const fields = (...parts: (string | false | null | undefined)[]) =>
-	parts.filter(Boolean).join(" · ");
+/** A piece of output that a condition may have left out: `ready && "text"`. */
+type Optional = string | false | null | undefined;
+
+/** True for the pieces that were not left out. An empty string is present: it is a blank line. */
+export const isPresent = (part: Optional) => part !== false && part !== null && part !== undefined;
+
+/** Joins the parts of a line that are present and not empty. */
+export const fields = (...parts: Optional[]) => parts.filter(Boolean).join(" · ");
 
 /** Joins the lines of an output that are present. */
-export const lines = (...parts: (string | false | null | undefined)[]) =>
-	parts.filter((part) => typeof part === "string").join("\n");
+export const lines = (...parts: Optional[]) => parts.filter(isPresent).join("\n");
 
 /** `1-50 of 120`, for the header of a paged list. */
 export function pageRange(offset: number, shown: number, total: number) {

@@ -2,7 +2,7 @@ import { and, desc, eq, gt, inArray, isNull, lt, or, type SQL, sql } from "drizz
 import type { Db } from "../db";
 import type { OutboxPayload, OutboxResult } from "../db/outbox";
 import { channels, guilds } from "../db/schema";
-import { GUILD_PAGE_SIZE } from "../discord/client";
+import { DiscordApiError, GUILD_PAGE_SIZE } from "../discord/client";
 import {
 	type DiscordChannel,
 	type DiscordGuild,
@@ -16,7 +16,6 @@ import {
 	dmsFirst,
 	fetchHistoryPage,
 	holdsMessages,
-	inaccessible,
 	readable,
 	readChannel,
 } from "./history";
@@ -165,7 +164,7 @@ async function* scanStaleThreads(ctx: SyncContext, scope: SQL | undefined): Step
  * channel's access. Whether a text channel is readable is decided by reading
  * its messages; there a refusal only means it has no thread list.
  */
-function listThreads(
+async function listThreads(
 	ctx: SyncContext,
 	parent: Channel,
 	page: { archived: boolean; offset: number },
@@ -176,12 +175,14 @@ function listThreads(
 		return readChannel(ctx, parent.id, search);
 	}
 
-	return search().catch((error: unknown) => {
-		if (!inaccessible(error)) throw error;
+	try {
+		return await search();
+	} catch (error) {
+		if (!(error instanceof DiscordApiError && error.deniedAccess)) throw error;
 		ctx.log.info("threads cannot be listed", { channelId: parent.id });
 
 		return undefined;
-	});
+	}
 }
 
 /**

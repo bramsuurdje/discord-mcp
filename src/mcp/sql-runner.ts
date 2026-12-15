@@ -17,7 +17,10 @@ import { openReadonlyClient } from "../db";
 const MAX_OUTPUT_CHARS = 30_000;
 const MAX_CELL_CHARS = 500;
 
-function cell(value: unknown): string {
+/** What a SQLite column can hold, as bun:sqlite hands it over. */
+type SqlValue = string | bigint | number | Uint8Array | null;
+
+function cell(value: SqlValue): string {
 	if (value === null) return "NULL";
 
 	if (value instanceof Uint8Array) return `<blob ${value.byteLength} bytes>`;

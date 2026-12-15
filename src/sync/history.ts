@@ -44,7 +44,7 @@ export async function readChannel<T>(
 	try {
 		return await read();
 	} catch (error) {
-		const access = inaccessible(error);
+		const access = error instanceof DiscordApiError ? error.deniedAccess : undefined;
 
 		if (!access) throw error;
 		ctx.db.update(channels).set({ access }).where(eq(channels.id, channelId)).run();
@@ -52,17 +52,6 @@ export async function readChannel<T>(
 
 		return undefined;
 	}
-}
-
-/** How Discord says "you cannot read this": the access value to record, if the error is one. */
-export function inaccessible(error: unknown) {
-	if (!(error instanceof DiscordApiError)) return undefined;
-
-	if (error.status === 403) return "forbidden" as const;
-
-	if (error.status === 404) return "not_found" as const;
-
-	return undefined;
 }
 
 const newerOf = (a: string | null, b: string | null) =>

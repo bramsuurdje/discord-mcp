@@ -74,8 +74,6 @@ export type OutboxResult<K extends OutboxKind> = z.output<(typeof OUTBOX_ACTIONS
 
 export type OutboxStatus = (typeof OUTBOX_STATUS)[number];
 
-export const OUTBOX_KINDS = Object.keys(OUTBOX_ACTIONS) as OutboxKind[];
-
 function itemSchema<K extends OutboxKind>(kind: K) {
 	// Read through an annotated Pick: plain `OUTBOX_ACTIONS[kind].payload` is
 	// typed as the union of every action's schema, which un-narrows OutboxItem.
@@ -103,6 +101,9 @@ const outboxItemSchema = z.discriminatedUnion("kind", [
 	itemSchema("download_attachment"),
 	itemSchema("sync"),
 ]);
+
+/** Every kind of action, read from the union so it cannot name one that rows would fail to parse as. */
+export const OUTBOX_KINDS = outboxItemSchema.options.map((item) => item.shape.kind.value);
 
 /** An outbox row with `payload` and `result` narrowed by `kind`. */
 export type OutboxItem = z.output<typeof outboxItemSchema>;

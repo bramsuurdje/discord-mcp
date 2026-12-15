@@ -19,9 +19,6 @@ export class ToolError extends Error {}
 
 type Content = CallToolResult["content"];
 
-/** Tools return plain text, or content blocks when they return a file. */
-export type ToolOutput = string | Content;
-
 /** Reads the archive only. */
 export const READ_ONLY = {
 	readOnlyHint: true,
@@ -37,20 +34,19 @@ export const queues = (hints: { destructive: boolean; idempotent: boolean }) =>
 		openWorldHint: true,
 	}) satisfies ToolAnnotations;
 
-const text = (value: string): Content => [{ type: "text", text: value }];
+/** A single text block, which is what nearly every tool returns. */
+export const text = (value: string): Content => [{ type: "text", text: value }];
 
 /**
- * Wraps the body of a tool for `server.registerTool`. Every tool goes through
- * here so they all fail the same way: a ToolError becomes an `isError` result
- * with its message, anything else is a bug that is logged and reported without
- * a stack trace.
+ * Wraps the body of a tool that returns content blocks (a file) for
+ * `server.registerTool`. Every tool goes through here so they all fail the
+ * same way: a ToolError becomes an `isError` result with its message, anything
+ * else is a bug that is logged and reported without a stack trace.
  */
-export function tool<Args>(deps: Deps, run: (args: Args) => ToolOutput | Promise<ToolOutput>) {
+export function contentTool<Args>(deps: Deps, run: (args: Args) => Content | Promise<Content>) {
 	return async (args: Args): Promise<CallToolResult> => {
 		try {
-			const output = await run(args);
-
-			return { content: typeof output === "string" ? text(output) : output };
+			return { content: await run(args) };
 		} catch (error) {
 			if (error instanceof ToolError) {
 				return { isError: true, content: text(error.message) };
@@ -70,3 +66,7 @@ export function tool<Args>(deps: Deps, run: (args: Args) => ToolOutput | Promise
 		}
 	};
 }
+
+/** Wraps the body of a tool that returns plain text. See contentTool for how it fails. */
+export const tool = <Args>(deps: Deps, run: (args: Args) => string | Promise<string>) =>
+	contentTool(deps, async (args: Args) => text(await run(args)));

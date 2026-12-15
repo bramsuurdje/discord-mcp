@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { channels } from "../../db/schema";
-import { connect, createArchive } from "../test-fixture";
+import { connect, createArchive, type ToolArgs } from "../test-fixture";
 
 /** The message ids of a transcript or result list, in output order. */
 const messageIds = (text: string) =>
@@ -77,8 +77,7 @@ describe("search_messages", async () => {
 	const ids = seedSearchArchive();
 	const { call } = await connect(ids.archive.deps);
 
-	const search = async (args: Record<string, unknown>) =>
-		messageIds((await call("search_messages", args)).text);
+	const search = async (args: ToolArgs) => messageIds((await call("search_messages", args)).text);
 
 	test("matches whole words across the archive, newest first on request", async () => {
 		expect(await search({ query: "deploy", sort: "newest" })).toEqual([
@@ -211,7 +210,16 @@ describe("read_messages", async () => {
 
 	const { call } = await connect(archive.deps);
 
-	const read = (args: Record<string, unknown> = {}) =>
+	/** The id of the nth message sent, counting from zero. */
+	function nth(index: number) {
+		const id = sent[index];
+
+		if (id === undefined) throw new Error(`No message at index ${index}`);
+
+		return id;
+	}
+
+	const read = (args: ToolArgs = {}) =>
 		call("read_messages", { channel_id: channelId, limit: 10, ...args });
 
 	const cursor = (text: string, name: "before" | "after") =>
@@ -260,7 +268,7 @@ describe("read_messages", async () => {
 	});
 
 	test("shows the context around a message and both cursors", async () => {
-		const { text } = await read({ around: sent[12], limit: 5 });
+		const { text } = await read({ around: nth(12), limit: 5 });
 		expect(messageIds(text)).toEqual(sent.slice(10, 15));
 		expect(cursor(text, "before")).toBe(sent[10]);
 		expect(cursor(text, "after")).toBe(sent[14]);
@@ -281,7 +289,7 @@ describe("read_messages", async () => {
 			.set({ backfillComplete: false })
 			.where(eq(channels.id, channelId))
 			.run();
-		const { text } = await read({ before: sent[5] });
+		const { text } = await read({ before: nth(5) });
 		expect(text).toContain(
 			"Oldest stored message reached. History: incomplete, older messages exist on Discord and are still being fetched",
 		);
@@ -306,7 +314,7 @@ describe("read_messages", async () => {
 	});
 
 	test("rejects around combined with another position", async () => {
-		const result = await read({ around: sent[3], before: sent[9] });
+		const result = await read({ around: nth(3), before: nth(9) });
 		expect(result.isError).toBe(true);
 		expect(result.text).toContain("`around` cannot be combined");
 	});

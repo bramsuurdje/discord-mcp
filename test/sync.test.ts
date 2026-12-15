@@ -42,7 +42,9 @@ const historyRequests = (channelId: string, mark = 0) =>
 	h.fake.requests
 		.slice(mark)
 		.filter((request) => request.path === `/channels/${channelId}/messages`)
-		.map(({ query: { limit: _, ...position } }) => position);
+		.map(({ query }) =>
+			Object.fromEntries(Object.entries(query).filter(([name]) => name !== "limit")),
+		);
 
 /** Queues a sync, runs the daemon until idle and returns the finished outbox item. */
 async function sync(

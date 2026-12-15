@@ -2,7 +2,15 @@ import { expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { snowflakeMs } from "./columns";
 import { openDb } from "./index";
-import { cancelOutbox, claimNext, completeOutbox, enqueue, getOutboxItem } from "./outbox";
+import {
+	cancelOutbox,
+	claimNext,
+	completeOutbox,
+	enqueue,
+	getOutboxItem,
+	OUTBOX_ACTIONS,
+	OUTBOX_KINDS,
+} from "./outbox";
 import { messages } from "./schema";
 
 const message = {
@@ -75,6 +83,10 @@ test("outbox items are claimed in order, once, and carry typed results", () => {
 		status: "done",
 		result: { messageId: message.id },
 	});
+});
+
+test("every action that can be queued can also be read back and claimed", () => {
+	expect(OUTBOX_KINDS.toSorted()).toEqual(Object.keys(OUTBOX_ACTIONS).toSorted());
 });
 
 test("enqueue rejects payloads that do not match the action", () => {

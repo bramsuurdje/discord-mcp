@@ -34,11 +34,21 @@ export class DiscordApiError extends Error {
 		super(`Discord API error ${status}: ${detail}`);
 		this.name = "DiscordApiError";
 	}
-}
 
-/** True when Discord no longer accepts the token. Nothing may be sent after this. */
-export const isTokenRejected = (error: unknown) =>
-	error instanceof DiscordApiError && error.status === 401;
+	/** True when Discord no longer accepts the token. Nothing may be sent after this. */
+	get tokenRejected() {
+		return this.status === 401;
+	}
+
+	/** How Discord says "you cannot read this": the channel access to record, if this is that. */
+	get deniedAccess() {
+		if (this.status === 403) return "forbidden" as const;
+
+		if (this.status === 404) return "not_found" as const;
+
+		return undefined;
+	}
+}
 
 const errorBodySchema = z.object({
 	message: z.string(),
@@ -75,12 +85,13 @@ export function createDiscordClient(options: {
 		signal,
 	});
 
-	function retryAfterMs(body: unknown, headers: Headers) {
-		const parsed = rateLimitBodySchema.safeParse(body);
+	/** How long a 429 asks us to wait: the body's `retry_after`, else the `Retry-After` header. */
+	async function retryAfterMs(response: Response) {
+		const body = rateLimitBodySchema.safeParse(await response.json().catch(() => undefined));
 
-		const seconds = parsed.success
-			? parsed.data.retry_after
-			: Number.parseFloat(headers.get("retry-after") ?? "");
+		const seconds = body.success
+			? body.data.retry_after
+			: Number.parseFloat(response.headers.get("retry-after") ?? "");
 
 		return Number.isFinite(seconds) ? seconds * 1000 : UNKNOWN_RETRY_AFTER_MS;
 	}
@@ -135,9 +146,7 @@ export function createDiscordClient(options: {
 				respectRateLimitHeaders(response.headers);
 
 				if (response.status === 429) {
-					const body: unknown = await response.json().catch(() => undefined);
-
-					const until = clock.now() + retryAfterMs(body, response.headers) + RATE_LIMIT_PAD_MS;
+					const until = clock.now() + (await retryAfterMs(response)) + RATE_LIMIT_PAD_MS;
 
 					limiter.pauseUntil(until);
 					options.onRateLimited(until);
