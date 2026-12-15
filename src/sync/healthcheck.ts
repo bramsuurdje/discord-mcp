@@ -1,4 +1,4 @@
-import { loadSyncConfig } from "../config";
+import { loadPaths } from "../config";
 import { openReadonlyClient } from "../db";
 
 /**
@@ -11,7 +11,7 @@ import { openReadonlyClient } from "../db";
 const MAX_HEARTBEAT_AGE_MS = 60_000;
 
 function isHealthy() {
-	const client = openReadonlyClient(loadSyncConfig().dbPath);
+	const client = openReadonlyClient(loadPaths().dbPath);
 
 	try {
 		const state = client

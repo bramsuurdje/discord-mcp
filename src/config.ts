@@ -56,9 +56,29 @@ const mcpSchema = baseSchema
 		/** Bearer token clients must send in HTTP mode. */
 		MCP_AUTH_TOKEN: z.string().min(16).optional(),
 	})
-	.refine((env) => env.MCP_TRANSPORT === "stdio" || env.MCP_AUTH_TOKEN !== undefined, {
-		path: ["MCP_AUTH_TOKEN"],
-		message: "MCP_AUTH_TOKEN (16+ characters) is required when MCP_TRANSPORT=http",
+	// The HTTP transport exposes private messages, so it does not exist without a token.
+	.transform((env, ctx) => {
+		if (env.MCP_TRANSPORT === "stdio") return { ...env, transport: { type: "stdio" as const } };
+
+		if (env.MCP_AUTH_TOKEN === undefined) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["MCP_AUTH_TOKEN"],
+				message: "MCP_AUTH_TOKEN (16+ characters) is required when MCP_TRANSPORT=http",
+			});
+
+			return z.NEVER;
+		}
+
+		return {
+			...env,
+			transport: {
+				type: "http" as const,
+				host: env.MCP_HOST,
+				port: env.MCP_PORT,
+				authToken: env.MCP_AUTH_TOKEN,
+			},
+		};
 	});
 
 /** Filesystem layout under DATA_DIR, shared by both processes. */
@@ -108,11 +128,13 @@ export function loadMcpConfig(env: NodeJS.ProcessEnv = process.env) {
 	return {
 		...paths(parsed.DATA_DIR),
 		logLevel: parsed.LOG_LEVEL,
-		transport: parsed.MCP_TRANSPORT,
-		host: parsed.MCP_HOST,
-		port: parsed.MCP_PORT,
-		authToken: parsed.MCP_AUTH_TOKEN,
+		transport: parsed.transport,
 	};
+}
+
+/** Where the data lives, for tools that need nothing else (the Docker healthcheck). */
+export function loadPaths(env: NodeJS.ProcessEnv = process.env) {
+	return paths(parse(baseSchema, env).DATA_DIR);
 }
 
 export type SyncConfig = ReturnType<typeof loadSyncConfig>;

@@ -24,5 +24,8 @@ test("the request interval cannot go below one request per second", () => {
 
 test("the HTTP transport refuses to start without an auth token", () => {
 	expect(() => loadMcpConfig({ MCP_TRANSPORT: "http" })).toThrow(/MCP_AUTH_TOKEN/);
-	expect(loadMcpConfig({}).transport).toBe("stdio");
+	expect(loadMcpConfig({}).transport).toEqual({ type: "stdio" });
+	expect(
+		loadMcpConfig({ MCP_TRANSPORT: "http", MCP_AUTH_TOKEN: "0123456789abcdef" }).transport,
+	).toEqual({ type: "http", host: "0.0.0.0", port: 3000, authToken: "0123456789abcdef" });
 });

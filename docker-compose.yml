@@ -32,10 +32,12 @@ services:
     build: .
     command: ["bun", "run", "src/mcp/main.ts"]
     restart: unless-stopped
-    # discord-sync creates and migrates the database, so it has to be up first.
+    # discord-sync creates and migrates the database. Until it has, this
+    # container exits with a clear message and is restarted. It deliberately does
+    # not wait for a healthy daemon: the archive stays readable when the daemon
+    # is stopped, for example over a rejected token.
     depends_on:
-      sync:
-        condition: service_healthy
+      - sync
     environment:
       MCP_TRANSPORT: http
       MCP_PORT: 3000
