@@ -11,7 +11,7 @@ discord-sync  ──►  SQLite (FTS5)  ◄──  discord-mcp
 `discord-sync` is a daemon that logs in with the account token, copies everything the account can see and carries out queued actions. `discord-mcp` reads the database and queues actions in it. Only the daemon talks to Discord, at most once per second.
 
 > [!WARNING]
-> Automating a user account is against Discord's terms of service and can get the account banned. Use it at your own risk; the authors are not liable for banned accounts or any other damage.
+> Automating a user account is against Discord's terms of service and can get the account banned. The daemon is built to be as gentle on the Discord API as it can be (one request at a time, at most one per second, backing off on every rate limit), but that lowers the risk rather than removing it. Use it at your own risk; the authors are not liable for banned accounts or any other damage.
 >
 > This project is not affiliated with, endorsed by or sponsored by Discord Inc. Discord is a trademark of Discord Inc.
 
@@ -167,7 +167,6 @@ sqlite3 data/discord.db ".backup backup.db"
 - User tokens can't list server members over HTTP. People appear once they've written, been mentioned or are in a DM.
 - `send_message` can't open new DMs or upload files.
 - Files that are neither images nor text come back as a path in the data volume, which a remote client can't open.
-- None of this has run against the real Discord API; tests use a fake server. Two assumptions in particular: thread listing stops at offset 9975 per channel, and refreshing an expired attachment URL relies on `GET /channels/{id}/messages?around={message}&limit=1` returning that message.
 
 ## Development
 
