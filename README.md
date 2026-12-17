@@ -99,7 +99,7 @@ All settings are environment variables. Empty counts as unset.
 | ------------------------------ | ---------------------------- | -------------------------------------------------------------------------------- |
 | `DISCORD_TOKEN`                | required                     | Token of the account to mirror. Only the daemon reads it.                        |
 | `DISCORD_REQUEST_INTERVAL_MS`  | `1000`                       | Minimum gap between requests. Can't go below 1000.                               |
-| `DISCORD_USER_AGENT`           | `discord-mcp/0.1`            | User-Agent sent to Discord.                                                      |
+| `DISCORD_USER_AGENT`           | Chrome on Windows            | User-Agent sent to Discord.                                                      |
 | `SYNC_DMS`                     | `true`                       | Sync DMs and group DMs.                                                          |
 | `SYNC_THREADS`                 | `true`                       | Sync threads and forum posts.                                                    |
 | `SYNC_THREAD_INTERVAL_SECONDS` | `21600`                      | How stale a channel's thread scan must be before a full sync rescans it.         |

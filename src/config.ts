@@ -27,6 +27,13 @@ const seconds = (fallback: number, min: number) =>
 		.default(fallback)
 		.transform((value) => value * 1000);
 
+/**
+ * Default User-Agent: stable Chrome on Windows in the reduced format browsers send,
+ * so requests look like the Discord web app. Bump the major version now and then.
+ */
+export const DEFAULT_USER_AGENT =
+	"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36";
+
 const baseSchema = z.object({
 	DATA_DIR: z.string().min(1).default("./data"),
 	LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
@@ -35,7 +42,7 @@ const baseSchema = z.object({
 const syncSchema = baseSchema.extend({
 	DISCORD_TOKEN: z.string().min(1, "DISCORD_TOKEN is required"),
 	DISCORD_API_BASE: z.url().default("https://discord.com/api/v10"),
-	DISCORD_USER_AGENT: z.string().min(1).default("discord-mcp/0.1"),
+	DISCORD_USER_AGENT: z.string().min(1).default(DEFAULT_USER_AGENT),
 	/** Minimum gap between two requests to Discord. Cannot go below 1 request per second. */
 	DISCORD_REQUEST_INTERVAL_MS: z.coerce.number().int().min(1000).default(1000),
 	SYNC_THREADS: flag.default(true),

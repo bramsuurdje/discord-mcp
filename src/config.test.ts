@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { loadMcpConfig, loadSyncConfig } from "./config";
+import { DEFAULT_USER_AGENT, loadMcpConfig, loadSyncConfig } from "./config";
 
 test("empty variables fall back to defaults, as they do in a compose env file", () => {
 	const config = loadSyncConfig({
@@ -8,7 +8,7 @@ test("empty variables fall back to defaults, as they do in a compose env file", 
 		SYNC_EXCLUDE_GUILDS: " 111111111111111111, 222222222222222222 ",
 	});
 
-	expect(config.userAgent).toBe("discord-mcp/0.1");
+	expect(config.userAgent).toBe(DEFAULT_USER_AGENT);
 	expect(config.excludeGuilds).toEqual(["111111111111111111", "222222222222222222"]);
 	expect(config.dbPath).toBe("data/discord.db");
 });
