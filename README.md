@@ -12,6 +12,8 @@ discord-sync  ──►  SQLite (FTS5)  ◄──  discord-mcp
 
 > [!WARNING]
 > Automating a user account is against Discord's terms of service and can get the account banned. Use it at your own risk; the authors are not liable for banned accounts or any other damage.
+>
+> This project is not affiliated with, endorsed by or sponsored by Discord Inc. Discord is a trademark of Discord Inc.
 
 ## How it works
 
@@ -191,3 +193,7 @@ drizzle/          SQL migrations, including the FTS index and views
 ```
 
 Tests never contact Discord. `test/fake-discord.ts` is an in-memory Discord API that records every request, and `test/e2e.test.ts` runs the real daemon and a real MCP client against it.
+
+## License
+
+[MIT](LICENSE)
