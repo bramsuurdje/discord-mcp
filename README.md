@@ -10,6 +10,7 @@ discord-sync  ──►  SQLite (FTS5)  ◄──  discord-mcp
 
 `discord-sync` is a daemon that logs in with the account token, copies everything the account can see and carries out queued actions. `discord-mcp` reads the database and queues actions in it. Only the daemon talks to Discord, at most once per second.
 
+> [!WARNING]
 > Automating a user account is against Discord's terms of service and can get the account banned. Use it at your own risk; the authors are not liable for banned accounts or any other damage.
 
 ## How it works
