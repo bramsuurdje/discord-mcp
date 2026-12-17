@@ -15,6 +15,12 @@ discord-sync  ──►  SQLite (FTS5)  ◄──  discord-mcp
 >
 > This project is not affiliated with, endorsed by or sponsored by Discord Inc. Discord is a trademark of Discord Inc.
 
+## Why a local copy?
+
+The simple version of this would be an MCP server that calls Discord every time the agent asks something. That gets slow fast. To stay inside Discord's rate limits we send at most one request per second, so a question like "what did I miss this week?" across a few dozen channels would leave the agent waiting, and asking it again would fetch the same messages all over again.
+
+So the daemon copies everything once and only goes back to Discord when you ask it to sync. Reads and searches hit SQLite and answer right away, and Discord only sees requests that actually fetch something new.
+
 ## How it works
 
 On first start the daemon lists every server, channel, DM and thread and stores the newest messages of each. It then backfills history in pages of 100, DMs first and then all channels evenly, so recent messages everywhere arrive before old ones anywhere. Progress is stored in the database, so a restart continues where it stopped.
