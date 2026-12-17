@@ -43,14 +43,17 @@ Every request, attachment downloads included, goes through one serial queue, at 
 
 ## Run it with Docker
 
-One image runs both processes. `docker-compose.yml` starts it twice on a shared `discord-data` volume that holds the database and downloaded attachments.
+One image runs both processes, published as `ghcr.io/bramsuurdje/discord-mcp` for amd64 and arm64. `docker-compose.yml` starts it twice on a shared `discord-data` volume that holds the database and downloaded attachments. You don't need to clone the repo:
 
 ```sh
-cp .env.example .env
+curl -O https://raw.githubusercontent.com/bramsuurdje/discord-mcp/main/docker-compose.yml
+curl -o .env https://raw.githubusercontent.com/bramsuurdje/discord-mcp/main/.env.example
 # set DISCORD_TOKEN and MCP_AUTH_TOKEN (openssl rand -hex 32)
-docker compose up -d --build
+docker compose up -d
 docker compose logs -f sync
 ```
+
+`latest` follows main. To pin a release, change the tag in `docker-compose.yml` to a version such as `0.1.0`.
 
 The MCP server is published on `127.0.0.1:3000`. Set `MCP_PUBLISH=0.0.0.0:3000` to reach it from other machines. It speaks plain HTTP, so keep it on a private network or behind a TLS proxy.
 
@@ -184,6 +187,10 @@ bun run format         # oxfmt
 bun test
 bun run db:generate    # new migration after changing src/db/schema.ts
 ```
+
+To run local changes in Docker, build the image under the same name before starting compose: `docker build -t ghcr.io/bramsuurdje/discord-mcp:latest .`
+
+CI runs `bun run check` and builds the image on every push and pull request. Pushes to main publish `:latest`, and a `vX.Y.Z` tag publishes `:X.Y.Z` and `:X.Y`.
 
 Linting uses Oxlint with [anti-slop](https://github.com/dmmulroy/anti-slop), vendored in `tools/oxlint/anti-slop` (origin in its `UPSTREAM.md`). Upgrade `oxlint` and `@oxlint/plugins` together; they're pinned to the same version.
 

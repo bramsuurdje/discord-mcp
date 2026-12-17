@@ -1,11 +1,11 @@
 # discord-sync  ──►  SQLite (FTS5)  ◄──  discord-mcp
 #
-# Two containers from one image share the `discord-data` volume. Only
+# Two containers from one published image share the `discord-data` volume. Only
 # discord-sync talks to Discord; discord-mcp reads the database and queues
 # actions in it.
 services:
   sync:
-    build: .
+    image: ghcr.io/bramsuurdje/discord-mcp:latest
     command: ["bun", "run", "src/sync/main.ts"]
     restart: unless-stopped
     environment:
@@ -29,7 +29,7 @@ services:
       retries: 3
 
   mcp:
-    build: .
+    image: ghcr.io/bramsuurdje/discord-mcp:latest
     command: ["bun", "run", "src/mcp/main.ts"]
     restart: unless-stopped
     # discord-sync creates and migrates the database. Until it has, this
