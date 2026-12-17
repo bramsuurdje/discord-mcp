@@ -1,4 +1,4 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="assets/hero.png" alt="discord-mcp: a Discord account mirrored to SQLite, for agents to search, read and send over MCP">
 
 # discord-mcp
 
