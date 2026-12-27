@@ -14,12 +14,13 @@ const SCHEMA_NOTES = `SQLite schema of the archive. Query it with query_sql (one
 
 Notes
 - Ids are Discord snowflakes stored as INTEGER and printed in full by query_sql. Compare them as numbers: WHERE channel_id = 1322222222222222222.
-- A message's send time is not a column, it is in its id: ((id >> 22) + 1420070400000) is Unix milliseconds. The view messages_view adds sent_at (ISO 8601, UTC) and the author, channel and guild names: prefer it for ad-hoc questions.
+- A message's send time is not a column, it is in its id: ((id >> 22) + 1420070400000) is Unix milliseconds. The view messages_view adds sent_at (ISO 8601, UTC) and the author, channel and guild names: prefer it for ad-hoc questions. It has image_text too.
 - Time ranges on messages are fastest as id ranges: id >= ((unixepoch('2026-12-01') * 1000 - 1420070400000) << 22). Indexes: messages(channel_id, id), messages(author_id, id).
 - Other timestamps (edited_at, deleted_at, *_at) are Unix milliseconds: datetime(edited_at / 1000, 'unixepoch'). Booleans are 0 and 1.
 - channels.type: 0 text, 1 DM, 2 voice, 3 group DM, 4 category, 5 announcement, 10-12 thread, 13 stage, 15 forum, 16 media. DMs have guild_id NULL and their members in channel_recipients.
 - messages.extra is raw Discord JSON (embeds, stickers, poll, components, snapshots): json_extract(extra, '$.embeds[0].title').
-- Full-text search: SELECT m.id, m.content FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid WHERE messages_fts MATCH '"deploy" AND "friday"' ORDER BY bm25(messages_fts) LIMIT 20. snippet(messages_fts, -1, '«', '»', '…', 16) and highlight() work. The index covers messages.content and messages.search_extra (embed text, attachment filenames).
+- Images: attachments.ocr_text is the text in the image (NULL = not read yet, '' = no text), attachments.ai_description is what a vision model says it shows (NULL = not described, '' = no answer), attachments.image_error is why it can never be read. messages.image_text joins both texts for all images of the message (NULL = none).
+- Full-text search: SELECT m.id, m.content FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid WHERE messages_fts MATCH '"deploy" AND "friday"' ORDER BY bm25(messages_fts) LIMIT 20. snippet(messages_fts, -1, '«', '»', '…', 16) and highlight() work. The index covers messages.content, messages.search_extra (embed text, attachment filenames) and messages.image_text, in that column order: MATCH 'image_text : "deploy"' searches images only.
 - outbox is the queue of actions for Discord. It is written through the tools only.`;
 
 /**

@@ -58,8 +58,19 @@ test("the full-text index follows inserts, edits and deletes", () => {
 	expect(search(db, "ziens")).toHaveLength(1);
 	expect(search(db, "report")).toHaveLength(1);
 
+	const setImageText = (imageText: string) =>
+		db.update(messages).set({ imageText }).where(eq(messages.id, message.id)).run();
+
+	setImageText("invoice overdue");
+	expect(search(db, "invoice")).toHaveLength(1);
+	setImageText("receipt paid");
+	expect(search(db, "invoice")).toHaveLength(0);
+	expect(search(db, "receipt")).toHaveLength(1);
+	expect(search(db, "ziens")).toHaveLength(1);
+
 	db.delete(messages).where(eq(messages.id, message.id)).run();
 	expect(search(db, "ziens")).toHaveLength(0);
+	expect(search(db, "receipt")).toHaveLength(0);
 });
 
 test("outbox items are claimed in order, once, and carry typed results", () => {

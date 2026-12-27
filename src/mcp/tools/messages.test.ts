@@ -397,4 +397,48 @@ describe("message rendering", () => {
 		);
 		expect(full.text).toContain("[reactions] 👍 3 (me) · pepe:1322222222222222222 1");
 	});
+
+	test("shows and finds what was read from an image, apart from what the author wrote", async () => {
+		const archive = createArchive();
+		const channelId = archive.channel({ name: "dev" });
+		const ocrText = `Error 500\n${"stack frame ".repeat(30)}\ncaused by: expired certificate`;
+		const aiDescription = "A terminal window with a stack trace";
+
+		const screenshot = archive.message({
+			channelId,
+			authorId: archive.accountId,
+			content: "any idea?",
+			imageText: `${ocrText}\n${aiDescription}`,
+			at: "2026-12-01T10:00:00Z",
+			files: [
+				{ filename: "shot.png", contentType: "image/png", ocrText, aiDescription },
+				{ filename: "blank.png", contentType: "image/png", ocrText: "", aiDescription: "" },
+				{ filename: "unread.png", contentType: "image/png" },
+			],
+		});
+
+		const written = archive.message({
+			channelId,
+			authorId: archive.accountId,
+			content: "the certificate is renewed",
+			at: "2026-12-01T11:00:00Z",
+		});
+
+		const { call } = await connect(archive.deps);
+
+		const transcript = await call("read_messages", { channel_id: channelId });
+		expect(transcript.text).toMatch(
+			/shot\.png .*\n {4}AI description: A terminal window with a stack trace\n {4}text in image: "Error 500 stack frame [^\n]*…"\n {2}\[file \d+\] blank\.png .*\n {2}\[file \d+\] unread\.png .*\n\[/,
+		);
+		expect(transcript.text).not.toContain("expired certificate");
+
+		const full = await call("get_message", { message_id: screenshot });
+		expect(full.text).toContain('  text in image: "Error 500\n    stack frame');
+		expect(full.text).toContain('\n    caused by: expired certificate"');
+
+		const hits = await call("search_messages", { query: "certificate", sort: "oldest" });
+		expect(messageIds(hits.text)).toEqual([screenshot, written]);
+		expect(hits.text).toMatch(/10:00 Owner: \(in image\) .*expired «certificate»/);
+		expect(hits.text).toContain("11:00 Owner: the «certificate» is renewed");
+	});
 });

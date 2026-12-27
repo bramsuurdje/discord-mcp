@@ -156,3 +156,31 @@ test("a write does not wait for a daemon that is down, and says so", async () =>
 	expect(again.text).toStartWith("Queued as outbox #1 ");
 	expect(listOutbox(archive.db, { limit: 10 })).toHaveLength(1);
 });
+
+test("status counts the images that are read, waiting, unreadable and described", async () => {
+	const { archive, general } = seed();
+	const { call } = await connect(archive.deps);
+	expect((await call("status")).text).not.toContain("Images:");
+
+	const image = { contentType: "image/png", width: 800, height: 600 };
+	archive.message({
+		channelId: general,
+		authorId: archive.accountId,
+		content: "",
+		at: "2026-12-02T10:00:00Z",
+		files: [
+			{ ...image, ocrText: "hello", aiDescription: "A greeting" },
+			{ ...image, ocrText: "", aiDescription: "" },
+			{ ...image, ocrText: "read before it was gone", imageError: "gone" },
+			{ ...image, imageError: "gone" },
+			image,
+			image,
+			{ contentType: "application/pdf" },
+			{ contentType: "image/png" },
+		],
+	});
+
+	expect((await call("status")).text).toContain(
+		"Images: text read from 3 of 6 · 2 not read yet · 1 unreadable · 1 with an AI description",
+	);
+});
