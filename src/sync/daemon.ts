@@ -16,6 +16,7 @@ import type { Logger } from "../lib/logger";
 import { executeAction } from "./actions";
 import type { SyncContext } from "./context";
 import { fetchHistoryPage, nextBackfillChannel } from "./history";
+import { createImageReader } from "./images";
 import { syncRun } from "./run";
 import { applySyncConfig } from "./store";
 
@@ -54,7 +55,8 @@ type ActiveRun = {
 /**
  * Starts the sync daemon: identifies the account, then hands back the work
  * loop. `run()` is what the entrypoint awaits; `step()` performs a single unit
- * of work and exists so tests can drive the daemon deterministically.
+ * of work, `settled()` waits for images being read beside the loop, and both
+ * exist so tests can drive the daemon deterministically.
  *
  * Each step sends at most one request (a download with an expired URL sends
  * two) and then returns, so the next step can pick more urgent work:
@@ -65,6 +67,7 @@ type ActiveRun = {
  *   2. the next request of the innermost sync run
  *   3. the initial sync, on the very first start
  *   4. one page of backfill
+ *   5. the download of one image to read (see images.ts)
  *
  * When none of those exist the daemon is idle and sends nothing at all. New
  * messages are only fetched when a client queues a `sync`.
@@ -118,6 +121,15 @@ export async function startDaemon(options: {
 
 	const ctx: SyncContext = { config, db, discord, clock, log };
 
+	function recordError(what: string, message: string) {
+		log.error(`${what} failed`, { error: message });
+		db.update(syncState)
+			.set({ lastError: `${what}: ${message}`, lastErrorAt: clock.now() })
+			.run();
+	}
+
+	const images = createImageReader(ctx, { signal, onError: recordError });
+
 	function halt(reason: string) {
 		fatal = true;
 		log.error("stopping for good", { reason });
@@ -169,11 +181,8 @@ export async function startDaemon(options: {
 		} catch (error) {
 			if (signal.aborted) throw error;
 			const message = error instanceof Error ? error.message : String(error);
-			log.error(`${what} failed`, { error: message });
 			onFailure(message);
-			db.update(syncState)
-				.set({ lastError: `${what}: ${message}`, lastErrorAt: clock.now() })
-				.run();
+			recordError(what, message);
 
 			if (error instanceof DiscordApiError && error.tokenRejected) halt(TOKEN_REJECTED);
 		}
@@ -237,6 +246,20 @@ export async function startDaemon(options: {
 		return true;
 	}
 
+	/** Fetches one image that has not been read yet. False when there is none to fetch now. */
+	async function readNextImage() {
+		const image = images.next();
+
+		if (!image) return false;
+		await attempt(
+			`download of image ${image.id}`,
+			() => images.start(image),
+			() => images.hold(image.id),
+		);
+
+		return true;
+	}
+
 	/** Performs the most urgent unit of work. False when there was nothing to do. */
 	async function step(): Promise<boolean> {
 		if (fatal) return false;
@@ -282,7 +305,7 @@ export async function startDaemon(options: {
 			}
 		}
 
-		return backfill();
+		return (await backfill()) || readNextImage();
 	}
 
 	async function run() {
@@ -294,6 +317,8 @@ export async function startDaemon(options: {
 			}
 		}
 
+		// They notice the shutdown too, and must be done before the database closes.
+		await images.settled();
 		log.info("stopped");
 	}
 
@@ -322,5 +347,5 @@ export async function startDaemon(options: {
 		halt(TOKEN_REJECTED);
 	}
 
-	return { step, run };
+	return { step, run, settled: images.settled };
 }

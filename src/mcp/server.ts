@@ -16,7 +16,7 @@ Start with \`status\`: it shows whose account this is, how much is archived, how
 Finding things
 - Places: list_guilds → list_channels → get_channel. People: find_users → get_user.
 - Reading: read_messages gives a channel transcript and the cursors to page through it.
-- Searching: search_messages searches all messages or filters them (by guild, channel, author, mention, time). Jump from a hit to its conversation with read_messages around=<message id>.
+- Searching: search_messages searches all messages, including the text in their images, or filters them (by guild, channel, author, mention, time). Jump from a hit to its conversation with read_messages around=<message id>.
 - Files: list_attachments, get_attachment. One message in full: get_message.
 - Anything else (counts, rankings, activity over time): describe_schema, then query_sql.
 

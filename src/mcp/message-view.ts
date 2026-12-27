@@ -14,11 +14,15 @@ import { type Channel, loadUsers, type User, userName } from "./names";
  *   [1322222222222222222] 18:20 alice (edited): the content
  *     continues here on a second line
  *     ↳ reply to bob: "can someone look at…"
- *     [file 1322222222222222300] report.pdf · application/pdf · 120 KB
+ *     [file 1322222222222222300] error.png · image/png · 120 KB · 800x600
+ *       AI description: a login form with a red error banner
+ *       text in image: "Error 500: could not sign in"
  *     [embed] Release notes · v2 is out · https://example.com
  *     [reactions] 👍 3 (me) · :pepe: 1
  *
- * The id in front is the message id: it is what every other tool takes.
+ * The id in front is the message id: it is what every other tool takes. The two
+ * lines under an image are there once the daemon has read it: what a vision
+ * model says it shows, and the text that is literally in it.
  */
 
 export type Message = typeof messages.$inferSelect;
@@ -187,6 +191,21 @@ export const describeAttachment = (attachment: Attachment) =>
 		attachment.localPath !== null && "downloaded",
 	);
 
+/**
+ * What the daemon read from an image, each part labelled with where it comes
+ * from: a model's words are not a quote. Empty for other files, and for images
+ * that are not read yet or have nothing in them. `full` keeps all of the text;
+ * its later lines are indented, so they cannot pass for output of a tool.
+ */
+export function describeImage({ aiDescription, ocrText }: Attachment, full: boolean) {
+	const show = (text: string) => (full ? indent(text) : oneLine(text, 200));
+
+	return [
+		aiDescription && `AI description: ${show(aiDescription)}`,
+		ocrText && `text in image: "${show(ocrText)}"`,
+	].filter(Boolean);
+}
+
 /** A stored reaction emoji is a unicode emoji or `name:id` for a custom one. */
 const emojiName = (emoji: string) => (emoji.includes(":") ? `:${emoji.split(":")[0]}:` : emoji);
 
@@ -239,8 +258,9 @@ function replyLine(message: Message, details: MessageDetails) {
 }
 
 /**
- * The detail lines under a message head. `full` (get_message) prints embeds
- * and forwards untruncated and keeps the ids needed to react with a custom emoji.
+ * The detail lines under a message head. `full` (get_message) prints embeds,
+ * forwards and the text of images untruncated, and keeps the ids needed to react
+ * with a custom emoji.
  */
 export function messageDetailLines(message: Message, details: MessageDetails, full: boolean) {
 	const { render } = details;
@@ -252,8 +272,13 @@ export function messageDetailLines(message: Message, details: MessageDetails, fu
 			({ message: forwarded }) =>
 				`[forwarded] ${full ? render(forwarded.content) : oneLine(render(forwarded.content), 300)}`,
 		),
-		...(details.attachments.get(message.id) ?? []).map(
-			(attachment) => `[file ${attachment.id}] ${describeAttachment(attachment)}`,
+		...(details.attachments.get(message.id) ?? []).map((attachment) =>
+			indent(
+				lines(
+					`[file ${attachment.id}] ${describeAttachment(attachment)}`,
+					...describeImage(attachment, full),
+				),
+			),
 		),
 		...extra.embeds.map((embed) =>
 			`[embed] ${full ? indent(embedFull(embed, render).join("\n")) : embedSummary(embed, render)}`.trimEnd(),

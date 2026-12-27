@@ -46,6 +46,15 @@ const FTS = sql`messages_fts`;
 /** The best matching passage, with the matched words between « and ». */
 const SNIPPET = sql<string>`snippet(messages_fts, -1, '«', '»', '…', 24)`;
 
+/**
+ * Whether that passage comes from the message's images. FTS5 does not say which
+ * column it picked, but the same call on `image_text` (column 2) then gives the
+ * same passage.
+ */
+const SNIPPET_IN_IMAGE = sql<
+	number | null
+>`${SNIPPET} = snippet(messages_fts, 2, '«', '»', '…', 24)`;
+
 export function registerMessageTools(server: McpServer, deps: Deps) {
 	const { db } = deps;
 
@@ -54,7 +63,7 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 		{
 			title: "Read messages",
 			description:
-				"Reads a channel, DM or thread as a transcript, oldest message first. Without a position it returns the latest messages. `before` pages backwards, `after` pages forwards (add `before` to bound the range), `around` shows the context of a message or moment. Each line is `[message id] HH:MM author: content`, under a header per day, followed by indented lines for the reply target, files (`[file <attachment id>]`), embeds and reactions. The output ends with the cursors for the older and newer page, or says that the stored history ends there and whether more exists on Discord. Next: get_message for one message in full, get_attachment for a file, sync channel_id=… when newer messages are missing.",
+				"Reads a channel, DM or thread as a transcript, oldest message first. Without a position it returns the latest messages. `before` pages backwards, `after` pages forwards (add `before` to bound the range), `around` shows the context of a message or moment. Each line is `[message id] HH:MM author: content`, under a header per day, followed by indented lines for the reply target, files (`[file <attachment id>]`), embeds and reactions. Under an image, `text in image` is text read from the picture and `AI description` is what a vision model says it shows; both are cut to one line and only there once the image has been read. The output ends with the cursors for the older and newer page, or says that the stored history ends there and whether more exists on Discord. Next: get_message for one message in full, get_attachment for a file, sync channel_id=… when newer messages are missing.",
 			inputSchema: z.strictObject({
 				channel_id: idParam("The channel, DM or thread to read. Find it with list_channels."),
 				before: timeParam("Read messages sent before this point.").optional(),
@@ -145,7 +154,7 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 		"search_messages",
 		{
 			title: "Search messages",
-			description: `Finds messages across the whole archive, or inside a guild, channel or DM. With \`query\` it is a full-text search over message text, embed text and attachment filenames; without \`query\` it lists the messages matching the filters, which answers "what happened since yesterday" (\`after=1d\`) or "who mentioned me" (\`mentions_user_id=me\`). ${SEARCH_GRAMMAR} Results are grouped under the channel they are in, one line per message: \`[message id] date time author: snippet\`, with matches between « and ». Only what has been synced can be found: call sync first when recent messages matter. Next: read_messages channel_id=… around=<message id> for the conversation around a hit, get_message for one hit in full.`,
+			description: `Finds messages across the whole archive, or inside a guild, channel or DM. With \`query\` it is a full-text search over message text, embed text, attachment filenames, and the text in images and their AI descriptions; without \`query\` it lists the messages matching the filters, which answers "what happened since yesterday" (\`after=1d\`) or "who mentioned me" (\`mentions_user_id=me\`). ${SEARCH_GRAMMAR} Results are grouped under the channel they are in, one line per message: \`[message id] date time author: snippet\`, with matches between « and ». A snippet that starts with \`(in image)\` comes from an image of the message, not from what the author wrote. Only what has been synced can be found: call sync first when recent messages matter. Next: read_messages channel_id=… around=<message id> for the conversation around a hit, get_message for one hit in full.`,
 			inputSchema: z.strictObject({
 				query: z
 					.string()
@@ -229,6 +238,7 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 				.select({
 					message: messages,
 					snippet: match ? SNIPPET : sql<null>`null`,
+					inImage: match ? SNIPPET_IN_IMAGE : sql<null>`null`,
 				})
 				.from(messages)
 				.$dynamic();
@@ -262,7 +272,7 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 				hits.map((hit) => hit.message),
 			);
 
-			const hitLine = ({ message, snippet }: (typeof hits)[number]) => {
+			const hitLine = ({ message, snippet, inImage }: (typeof hits)[number]) => {
 				const body = oneLine(
 					snippet === null ? messageBody(message, details.render) : details.render(snippet),
 					300,
@@ -273,7 +283,9 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 					message.embedCount > 0 && plural(message.embedCount, "embed"),
 				);
 
-				return `${messageHead(message, details, sentAt(message.id), body || "(no text)")}${parts && ` [${parts}]`}`;
+				const shown = inImage ? `(in image) ${body}` : body || "(no text)";
+
+				return `${messageHead(message, details, sentAt(message.id), shown)}${parts && ` [${parts}]`}`;
 			};
 
 			return lines(
@@ -289,7 +301,7 @@ export function registerMessageTools(server: McpServer, deps: Deps) {
 		{
 			title: "Get message",
 			description:
-				"Shows one message in full: untruncated content, the message it replies to, every file with its attachment id, embeds in full, reactions (custom emoji as `name:id`, the form the react tool takes), and a discord.com link that opens it in Discord. Use it after read_messages or search_messages when a line was truncated or you need the details. Next: read_messages around=<message id> for the conversation, get_attachment for a file.",
+				"Shows one message in full: untruncated content, the message it replies to, every file with its attachment id, all the text read from its images (`text in image`) and what a vision model says they show (`AI description`), embeds in full, reactions (custom emoji as `name:id`, the form the react tool takes), and a discord.com link that opens it in Discord. Use it after read_messages or search_messages when a line was truncated or you need the details. Next: read_messages around=<message id> for the conversation, get_attachment for a file.",
 			inputSchema: z.strictObject({
 				message_id: idParam(
 					"The message to show: the id in square brackets in read_messages and search_messages output.",

@@ -1,7 +1,14 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { and, count, eq, gt, inArray, max, min, or } from "drizzle-orm";
+import { and, count, eq, gt, inArray, isNotNull, max, min, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { channels, guilds, messages, outbox } from "../../db/schema";
+import {
+	attachments,
+	channels,
+	guilds,
+	messages,
+	outbox,
+	READABLE_IMAGE_TYPES,
+} from "../../db/schema";
 import { MESSAGE_CHANNEL_TYPES } from "../../discord/schemas";
 import {
 	byLastActivity,
@@ -61,7 +68,7 @@ export function registerStatusTools(server: McpServer, deps: Deps) {
 		{
 			title: "Archive status",
 			description:
-				"Start here. Shows whose Discord account is archived, whether the sync daemon is running, when the last full sync finished, how much is stored (guilds, channels, messages, date range), how far the history backfill is, and how many actions are queued. Call it again to follow a running sync. Next: list_guilds or list_channels to browse, search_messages to find something, sync to fetch new messages.",
+				"Start here. Shows whose Discord account is archived, whether the sync daemon is running, when the last full sync finished, how much is stored (guilds, channels, messages, date range), how many images have been read, how far the history backfill is, and how many actions are queued. Call it again to follow a running sync. Next: list_guilds or list_channels to browse, search_messages to find something, sync to fetch new messages.",
 			inputSchema: z.strictObject({}),
 			annotations: READ_ONLY,
 		},
@@ -90,6 +97,27 @@ export function registerStatusTools(server: McpServer, deps: Deps) {
 					newest: max(messages.id),
 				})
 				.from(messages)
+				.get();
+
+			// Reading and describing are separate settings of the daemon that are not
+			// known here, so this only counts what is there.
+			const images = db
+				.select({
+					n: count(),
+					read: count(attachments.ocrText),
+					unreadable: count(
+						sql`case when ${attachments.ocrText} is null then ${attachments.imageError} end`,
+					),
+					described: count(sql`nullif(${attachments.aiDescription}, '')`),
+				})
+				.from(attachments)
+				.where(
+					and(
+						inArray(attachments.contentType, READABLE_IMAGE_TYPES),
+						isNotNull(attachments.width),
+						isNotNull(attachments.height),
+					),
+				)
 				.get();
 
 			const messageChannels = db
@@ -148,6 +176,14 @@ export function registerStatusTools(server: McpServer, deps: Deps) {
 					plural(stored?.n ?? 0, "message"),
 					stored?.oldest && stored.newest && `${sentOn(stored.oldest)} → ${sentOn(stored.newest)}`,
 				)}`,
+				images !== undefined &&
+					images.n > 0 &&
+					`Images: ${fields(
+						`text read from ${fmtCount(images.read)} of ${fmtCount(images.n)}`,
+						`${fmtCount(images.n - images.read - images.unreadable)} not read yet`,
+						`${fmtCount(images.unreadable)} unreadable`,
+						`${fmtCount(images.described)} with an AI description`,
+					)}`,
 				`History backfill: ${fields(
 					`${fmtCount(readable.length - backfilling.length)} of ${plural(readable.length, "readable message channel")} complete`,
 					messageChannels.length > readable.length &&

@@ -25,11 +25,23 @@ So the daemon copies everything once and only goes back to Discord when you ask 
 
 On first start the daemon lists every server, channel, DM and thread and stores the newest messages of each. It then backfills history in pages of 100, DMs first and then all channels evenly, so recent messages everywhere arrive before old ones anywhere. Progress is stored in the database, so a restart continues where it stopped.
 
-After that, nothing is fetched until an agent calls `sync` for the whole account, one server or one channel. With nothing queued and nothing left to backfill, the daemon is silent.
+After that, nothing is fetched until an agent calls `sync` for the whole account, one server or one channel. With nothing queued, nothing left to backfill and no [images](#images) left to read, the daemon is silent.
 
 Writes go through an `outbox` table: `send_message`, `edit_message`, `delete_message`, `react`, `sync` and attachment downloads each add a row. The daemon runs rows in order and writes back the result or Discord's error. The tool waits a few seconds for it, so the agent usually sees the real outcome.
 
 Queued actions run before backfill. A narrower sync cuts in front of a wider one (channel before server before full); the wider one resumes afterwards and skips what was just fetched. Syncs of the same width run in queue order.
+
+### Images
+
+Once history is complete, the daemon reads the text in every archived image, newest first. A search then finds a screenshot by what is written in it. This runs on your machine with a small [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) model that ships with the project; nothing is sent anywhere. It reads PNG, JPEG, WebP, AVIF and the first frame of GIFs, in most languages with a Latin, Chinese or Japanese script.
+
+Discord sees one download per image, plus now and then a request to renew expired links, in the same one-per-second queue as everything else. Files are deleted after they are read. Reading takes a few seconds per image, one at a time, and up to about 650 MB of memory for a large photo. Set `IMAGE_OCR=false` to turn it off.
+
+OCR says nothing about a photo without text. For that, set `OPENROUTER_API_KEY` and every image also gets a short description from a vision model on [OpenRouter](https://openrouter.ai). The default, `qwen/qwen4-35b-a3b`, costs about $0.03 per 1,000 images. `OPENROUTER_MODEL` picks another one; it has to take images and be able to run without reasoning.
+
+- With a key, your images leave your machine, the ones from private messages included. They are scaled down to 1024 pixels and sent without filename, author or message text, and only to providers that OpenRouter lists as not collecting prompts.
+- Set the key before the first start if you want descriptions. Adding it later works, but downloads every image a second time.
+- If OpenRouter fails (no credit, wrong model), text is still read and descriptions are tried again later. `status` shows the last error.
 
 ### Rate limits
 
@@ -115,6 +127,9 @@ All settings are environment variables. Empty counts as unset.
 | `SYNC_INCLUDE_GUILDS`          | empty                        | Comma-separated server ids. If set, only these are synced.                       |
 | `SYNC_EXCLUDE_GUILDS`          | empty                        | Server ids to skip.                                                              |
 | `SYNC_EXCLUDE_CHANNELS`        | empty                        | Channel ids to skip. Excluding a category or channel also skips what's under it. |
+| `IMAGE_OCR`                    | `true`                       | Read the text in every archived image. See [Images](#images).                    |
+| `OPENROUTER_API_KEY`           | empty                        | If set, images are sent to OpenRouter for a description.                         |
+| `OPENROUTER_MODEL`             | `qwen/qwen4-35b-a3b`         | Vision model that describes them.                                                |
 | `MCP_TRANSPORT`                | `stdio`                      | `stdio` or `http`.                                                               |
 | `MCP_HOST`                     | `0.0.0.0`                    | Listen address in HTTP mode.                                                     |
 | `MCP_PORT`                     | `3000`                       | Listen port in HTTP mode.                                                        |
@@ -128,24 +143,24 @@ Syncing a single channel always rescans its threads. Excluded servers and channe
 
 Agents are told to start with `status`. Output is compact text with names next to the ids the next call needs, and lists are paged. Time parameters take a message id, an ISO 8601 date or datetime, or an age like `30m`, `12h` or `7d`.
 
-| Tool                             | What it does                                                                                                                                                            |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `status`                         | Account, daemon health, last full sync, archive totals, backfill progress, outbox depth.                                                                                |
-| `list_guilds`                    | Servers with channel and message counts.                                                                                                                                |
-| `list_channels`                  | Channels, DMs and threads, filtered by server, kind, parent or name.                                                                                                    |
-| `get_channel`                    | Topic, stored date range, sync coverage, top authors and threads of one channel.                                                                                        |
-| `read_messages`                  | A paged transcript. Flags when history is still backfilling or Discord has newer messages.                                                                              |
-| `search_messages`                | Full-text search with filters for server, channel, author, mentions, DMs, attachments, pins and time. Without a query it just filters, e.g. everything since yesterday. |
-| `get_message`                    | One message with embeds, attachments, reactions, the message it replies to and a jump link.                                                                             |
-| `list_attachments`               | Attachments filtered by channel, server, author, content type, filename or time.                                                                                        |
-| `get_attachment`                 | Downloads if needed. Images up to 3 MB come back as images, text as text, anything else as metadata and a path.                                                         |
-| `find_users`, `get_user`         | Search people by name; one person's profile, activity and DM channel.                                                                                                   |
-| `describe_schema`, `query_sql`   | The schema, and read-only SQL for anything the other tools don't cover.                                                                                                 |
-| `sync`                           | Catch up with Discord: everything, one server or one channel. A channel takes seconds, everything minutes.                                                              |
-| `send_message`                   | Send a message or reply to a channel already in the archive.                                                                                                            |
-| `edit_message`, `delete_message` | Edit or delete one of the account's own messages.                                                                                                                       |
-| `react`                          | Add or remove a reaction.                                                                                                                                               |
-| `list_outbox`, `cancel_outbox`   | Recent and queued actions with their result; cancel one that hasn't started.                                                                                            |
+| Tool                             | What it does                                                                                                                                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `status`                         | Account, daemon health, last full sync, archive totals, backfill progress, outbox depth.                                                                                                          |
+| `list_guilds`                    | Servers with channel and message counts.                                                                                                                                                          |
+| `list_channels`                  | Channels, DMs and threads, filtered by server, kind, parent or name.                                                                                                                              |
+| `get_channel`                    | Topic, stored date range, sync coverage, top authors and threads of one channel.                                                                                                                  |
+| `read_messages`                  | A paged transcript. Flags when history is still backfilling or Discord has newer messages.                                                                                                        |
+| `search_messages`                | Full-text search, text in images included, with filters for server, channel, author, mentions, DMs, attachments, pins and time. Without a query it just filters, e.g. everything since yesterday. |
+| `get_message`                    | One message with embeds, attachments, reactions, the message it replies to and a jump link.                                                                                                       |
+| `list_attachments`               | Attachments filtered by channel, server, author, content type, filename, image text or time.                                                                                                      |
+| `get_attachment`                 | Downloads if needed. Images up to 3 MB come back as images, text as text, anything else as metadata and a path.                                                                                   |
+| `find_users`, `get_user`         | Search people by name; one person's profile, activity and DM channel.                                                                                                                             |
+| `describe_schema`, `query_sql`   | The schema, and read-only SQL for anything the other tools don't cover.                                                                                                                           |
+| `sync`                           | Catch up with Discord: everything, one server or one channel. A channel takes seconds, everything minutes.                                                                                        |
+| `send_message`                   | Send a message or reply to a channel already in the archive.                                                                                                                                      |
+| `edit_message`, `delete_message` | Edit or delete one of the account's own messages.                                                                                                                                                 |
+| `react`                          | Add or remove a reaction.                                                                                                                                                                         |
+| `list_outbox`, `cancel_outbox`   | Recent and queued actions with their result; cancel one that hasn't started.                                                                                                                      |
 
 `sync` and everything below it go through the outbox.
 
@@ -159,8 +174,9 @@ Search syntax: bare words must all match, `"quoted phrases"` match exactly, `pre
 
 - Ids are Discord snowflakes stored as integers. Send time isn't a column; it's in the id: `(id >> 22) + 1420070400000` Unix ms.
 - `messages_view` adds author, channel and server names and a readable `sent_at`. Start here when querying by hand.
-- `messages_fts` is an FTS5 index over message text, embeds, attachment names and forwarded content, kept current by triggers.
-- Attachments are stored as metadata. Files download on demand into `DATA_DIR/attachments/<attachment id>/`.
+- `messages_fts` is an FTS5 index over message text, embeds, attachment names, forwarded content and text read from images, kept current by triggers.
+- What was read from an image is on its `attachments` row: `ocr_text` and `ai_description`.
+- Attachments are stored as metadata. Files download on demand into `DATA_DIR/attachments/<attachment id>/`. Images are also downloaded to be read, and deleted right after.
 - A database belongs to one account. If the token belongs to someone else, the daemon records the mismatch and sends nothing.
 
 Backing up a running archive:
@@ -198,7 +214,9 @@ Linting uses Oxlint with [anti-slop](https://github.com/dmmulroy/anti-slop), ven
 src/config.ts     environment variables for both processes
 src/db/           schema, migrations runner, outbox contract
 src/discord/      rate limiter, HTTP client, response schemas
-src/sync/         the daemon: sync runs, backfill, outbox actions
+src/sync/         the daemon: sync runs, backfill, image reading, outbox actions
+src/images/       reads one image: OCR in a child process, OpenRouter descriptions
+models/           the OCR model
 src/mcp/          the MCP server and its tools
 test/             fake Discord server, daemon tests, end-to-end test
 drizzle/          SQL migrations, including the FTS index and views

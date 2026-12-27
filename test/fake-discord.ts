@@ -120,7 +120,7 @@ export function startFakeDiscord(options: { now?: () => number; latencyMs?: numb
 	const channels = new Map<string, WireChannel & { readable: boolean }>();
 	/** Per channel, oldest first. */
 	const messages = new Map<string, WireMessage[]>();
-	const files = new Map<string, string>();
+	const files = new Map<string, string | Buffer<ArrayBuffer>>();
 	const requests: RecordedRequest[] = [];
 	const intercepts: Intercept[] = [];
 	const routeLimits: RouteLimit[] = [];
@@ -245,7 +245,11 @@ export function startFakeDiscord(options: { now?: () => number; latencyMs?: numb
 		Array.from({ length: count }, () => addMessage(channelId));
 
 	/** An attachment to pass to `addMessage`. Its URL is signed whenever the message is served. */
-	function addAttachment(file: { filename: string; data: string }): WireAttachment {
+	function addAttachment(file: {
+		filename: string;
+		data: string | Buffer<ArrayBuffer>;
+		image?: { contentType: string; width: number; height: number };
+	}): WireAttachment {
 		const id = nextId();
 		files.set(id, file.data);
 
@@ -253,7 +257,9 @@ export function startFakeDiscord(options: { now?: () => number; latencyMs?: numb
 			id,
 			filename: file.filename,
 			size: file.data.length,
-			content_type: "text/plain",
+			content_type: file.image?.contentType ?? "text/plain",
+			width: file.image?.width,
+			height: file.image?.height,
 			url: `${origin}${CDN_PREFIX}/${id}/${encodeURIComponent(file.filename)}`,
 		};
 	}

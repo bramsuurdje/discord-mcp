@@ -10,7 +10,7 @@ import { bool, int, snowflake } from "./columns";
  * Conventions: ids are snowflakes, timestamps are Unix milliseconds, and a
  * message's send time is derived from its id (see snowflakeMs) rather than stored.
  * The full-text index `messages_fts` and the `messages_view` convenience view
- * are defined in drizzle/0001_search.sql.
+ * are defined in drizzle/0001_search.sql and redefined in drizzle/0002_image_text.sql.
  */
 
 /** Single row (id = 1) describing the synced account and the health of the sync daemon. */
@@ -158,6 +158,11 @@ export const messages = sqliteTable(
 		 * poll questions, forwarded content. Null when there is none.
 		 */
 		searchExtra: text("search_extra"),
+		/**
+		 * Searchable text read from the message's images: the `ocrText` and
+		 * `aiDescription` of its attachments. Null when there is none.
+		 */
+		imageText: text("image_text"),
 		editedAt: int("edited_at"),
 		/** The message this one replies to or forwards. */
 		referenceId: snowflake("reference_id"),
@@ -175,6 +180,18 @@ export const messages = sqliteTable(
 		index("messages_author_idx").on(t.authorId, t.id),
 	],
 );
+
+/**
+ * The images discord-sync reads: attachments of these content types that Discord
+ * gave dimensions for. Without dimensions it could not decode the file either.
+ */
+export const READABLE_IMAGE_TYPES = [
+	"image/png",
+	"image/jpeg",
+	"image/webp",
+	"image/gif",
+	"image/avif",
+];
 
 export const attachments = sqliteTable(
 	"attachments",
@@ -194,6 +211,14 @@ export const attachments = sqliteTable(
 		/** Path relative to DATA_DIR once downloaded. */
 		localPath: text("local_path"),
 		downloadedAt: int("downloaded_at"),
+
+		// --- images only, owned by src/sync/images.ts ---
+		/** Text read from the image. Null until it is read, empty when there is none. */
+		ocrText: text("ocr_text"),
+		/** What a vision model says the image shows. Null until asked, empty when it had no answer. */
+		aiDescription: text("ai_description"),
+		/** Why the image can never be read, e.g. it is gone from Discord. It is not tried again. */
+		imageError: text("image_error"),
 	},
 	(t) => [index("attachments_message_idx").on(t.messageId)],
 );

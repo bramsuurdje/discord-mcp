@@ -1,12 +1,12 @@
 import { resolve } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { and, count, desc, eq, inArray } from "drizzle-orm";
+import { and, count, desc, eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import { attachments, messages } from "../../db/schema";
 import { channelsOfGuild, contains, startsWith } from "../filters";
 import { fields, fmtBytes, fmtCount, lines, nextPage, pageRange } from "../format";
 import { requireAttachment, requireChannel, requireGuild, requireUser } from "../lookup";
-import { type Attachment, describeAttachment } from "../message-view";
+import { type Attachment, describeAttachment, describeImage } from "../message-view";
 import { loadUsers, underChannelHeaders, userName } from "../names";
 import { outcome, submit } from "../outbox";
 import { idParam, limitParam, offsetParam, timeParam, userParam } from "../params";
@@ -50,7 +50,7 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 		{
 			title: "List attachments",
 			description:
-				"Lists files attached to messages, newest first, grouped under their channel: `[file <attachment id>] name · type · size · when · who · message id`, marked `downloaded` when the file is already on disk. Filter by place, author, content type, filename and time. Next: get_attachment attachment_id=… to open a file, get_message or read_messages around=<message id> for the message it belongs to.",
+				"Lists files attached to messages, newest first, grouped under their channel: `[file <attachment id>] name · type · size · when · who · message id`, marked `downloaded` when the file is already on disk. Images that have been read end with the start of their `AI description` (a vision model's words) and `text in image` (text read from the picture). Filter by place, author, content type, time, and filename or image text. Next: get_attachment attachment_id=… to open a file, get_message or read_messages around=<message id> for the message it belongs to.",
 			inputSchema: z.strictObject({
 				guild_id: idParam("Only files posted in this guild.").optional(),
 				channel_id: idParam("Only files posted in this channel, DM or thread.").optional(),
@@ -60,7 +60,13 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 					.min(1)
 					.optional()
 					.describe("Content type or its prefix: `image/`, `video/`, `application/pdf`."),
-				query: z.string().min(1).optional().describe("Part of the filename, case-insensitive."),
+				query: z
+					.string()
+					.min(1)
+					.optional()
+					.describe(
+						"Part of the filename, of the text in an image or of its AI description, case-insensitive and matched literally. To match separate words in any order, use search_messages.",
+					),
 				before: timeParam("Only files posted before this point.").optional(),
 				after: timeParam("Only files posted after this point.").optional(),
 				limit: limitParam(30, 100),
@@ -80,7 +86,13 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 					: undefined,
 				filter.author_id ? eq(messages.authorId, requireUser(db, filter.author_id).id) : undefined,
 				filter.content_type ? startsWith(attachments.contentType, filter.content_type) : undefined,
-				filter.query ? contains(attachments.filename, filter.query) : undefined,
+				filter.query
+					? or(
+							contains(attachments.filename, filter.query),
+							contains(attachments.ocrText, filter.query),
+							contains(attachments.aiDescription, filter.query),
+						)
+					: undefined,
 				filter.before
 					? sentBefore(attachments.messageId, parseTimePoint("before", filter.before))
 					: undefined,
@@ -122,6 +134,7 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 							describeAttachment(attachment),
 							`${sentAt(attachment.messageId)} ${userName(authors, authorId)}`,
 							`message ${attachment.messageId}`,
+							...describeImage(attachment, false),
 						)}`,
 				),
 				nextPage(offset, page.length, total),
@@ -133,7 +146,7 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 		"get_attachment",
 		{
 			title: "Get attachment",
-			description: `Opens an attached file. If it is not on disk yet it is downloaded from Discord first (queued, usually a few seconds). Images (PNG, JPEG, GIF, WebP up to ${fmtBytes(MAX_IMAGE_BYTES)}) are returned as an image, text files as text (the first ${fmtCount(MAX_TEXT_BYTES)} bytes), and anything else as its metadata and the path of the downloaded file. Find attachment ids in read_messages and get_message (\`[file <id>]\`) or with list_attachments.`,
+			description: `Opens an attached file. If it is not on disk yet it is downloaded from Discord first (queued, usually a few seconds). Images (PNG, JPEG, GIF, WebP up to ${fmtBytes(MAX_IMAGE_BYTES)}) are returned as an image, with all the text read from it (\`text in image\`) and what a vision model says it shows (\`AI description\`) when it has been read, text files as text (the first ${fmtCount(MAX_TEXT_BYTES)} bytes), and anything else as its metadata and the path of the downloaded file. Find attachment ids in read_messages and get_message (\`[file <id>]\`) or with list_attachments.`,
 			inputSchema: z.strictObject({
 				attachment_id: idParam("The attachment to open: the id after `file` in `[file <id>]`."),
 			}),
@@ -168,6 +181,7 @@ export function registerAttachmentTools(server: McpServer, deps: Deps) {
 				`${describeAttachment(attachment)} · attachment ${attachment.id} · message ${attachment.messageId}`,
 				attachment.description && `Alt text: ${attachment.description}`,
 				`File: ${path}`,
+				...describeImage(attachment, true),
 			);
 
 			const type = mediaType(attachment);
