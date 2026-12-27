@@ -77,7 +77,10 @@ export function createHarness() {
 			...daemon,
 			config,
 			async drain() {
-				while (await daemon.step());
+				do {
+					while (await daemon.step());
+					await daemon.settled();
+				} while (await daemon.step());
 			},
 			stop: () => controller.abort(),
 		};

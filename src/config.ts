@@ -35,10 +35,11 @@ export const DEFAULT_USER_AGENT =
 	"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36";
 
 /**
- * Default model for image descriptions: takes images, costs a few cents per
- * thousand of them, is served by many providers and does not spend output on reasoning.
+ * Default model for image descriptions. In a comparison of cheap vision models it
+ * gave the most specific answers, for about $0.03 per thousand images, and many
+ * providers serve it.
  */
-export const DEFAULT_VISION_MODEL = "google/gemma-4-26b-a4b-it";
+export const DEFAULT_VISION_MODEL = "qwen/qwen4-35b-a3b";
 
 const baseSchema = z.object({
 	DATA_DIR: z.string().min(1).default("./data"),

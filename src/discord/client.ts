@@ -50,6 +50,13 @@ export class DiscordApiError extends Error {
 	}
 }
 
+/** The CDN refused to serve a file. */
+export class DownloadError extends Error {
+	constructor(readonly status: number) {
+		super(`Download failed with HTTP ${status}`);
+	}
+}
+
 const errorBodySchema = z.object({
 	message: z.string(),
 	code: z.number().optional(),
@@ -356,7 +363,7 @@ export function createDiscordClient(options: {
 				{ headers: { "User-Agent": config.userAgent } },
 				async (response) => {
 					if (!response.ok) {
-						throw new Error(`Download failed with HTTP ${response.status}`);
+						throw new DownloadError(response.status);
 					}
 
 					await Bun.write(destination, response);

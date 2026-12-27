@@ -181,6 +181,18 @@ export const messages = sqliteTable(
 	],
 );
 
+/**
+ * The images discord-sync reads: attachments of these content types that Discord
+ * gave dimensions for. Without dimensions it could not decode the file either.
+ */
+export const READABLE_IMAGE_TYPES = [
+	"image/png",
+	"image/jpeg",
+	"image/webp",
+	"image/gif",
+	"image/avif",
+];
+
 export const attachments = sqliteTable(
 	"attachments",
 	{

@@ -8,6 +8,7 @@ import {
 } from "../db/outbox";
 import { attachments, messages, reactions } from "../db/schema";
 import { msToSnowflake } from "../lib/snowflake";
+import { downloadAttachment } from "./attachments";
 import type { SyncContext } from "./context";
 import { saveMessages } from "./store";
 
@@ -48,39 +49,8 @@ type Handlers = {
 const sendNonce = (item: { id: number; createdAt: number }) =>
 	String(BigInt(msToSnowflake(item.createdAt)) + BigInt(item.id % 2 ** 22));
 
-/** Signed CDN URLs carry their expiry as `ex`, in hexadecimal Unix seconds. */
-function isExpired(url: string, now: number) {
-	const expires = new URL(url).searchParams.get("ex");
-
-	return expires !== null && Number.parseInt(expires, 16) * 1000 <= now;
-}
-
 /** A file name that cannot escape its directory, whatever the uploader called it. */
 const safeFilename = (name: string) => name.replace(/[^\w.-]/g, "_").replace(/^\.+/, "") || "file";
-
-/** Fetches the attachment's message again, which returns freshly signed URLs, and stores it. */
-async function refreshAttachmentUrl(ctx: SyncContext, attachment: typeof attachments.$inferSelect) {
-	const [message] = await ctx.discord.listMessages(
-		attachment.channelId,
-		{ around: attachment.messageId },
-		1,
-	);
-
-	const fresh =
-		message?.id === attachment.messageId
-			? message.attachments.find((file) => file.id === attachment.id)
-			: undefined;
-
-	if (!message || !fresh) {
-		throw new Error(
-			`Attachment ${attachment.id} no longer exists on Discord: its message was deleted or edited.`,
-		);
-	}
-
-	ctx.db.transaction((tx) => saveMessages(tx, [message], ctx.clock.now()));
-
-	return fresh.url;
-}
 
 const handlers: Handlers = {
 	// The channel cursors are left alone: the message is picked up again by the
@@ -171,17 +141,13 @@ const handlers: Handlers = {
 			return { localPath: attachment.localPath };
 		}
 
-		const url = isExpired(attachment.url, ctx.clock.now())
-			? await refreshAttachmentUrl(ctx, attachment)
-			: attachment.url;
-
 		const destination = join(
 			ctx.config.attachmentsDir,
 			attachmentId,
 			safeFilename(attachment.filename),
 		);
 
-		await ctx.discord.download(url, destination);
+		await downloadAttachment(ctx, attachment, destination);
 
 		const localPath = relative(ctx.config.dataDir, destination);
 		ctx.db
